@@ -244,7 +244,7 @@ pub fn placeholders(s: &str) -> Result<Vec<Placeholder<'_>>, ()> {
         let j = after.find("}}").ok_or(())?;
         let inner = &after[..j];
         if let Some(k) = inner.strip_prefix("secret:") {
-            if k.is_empty() || !k.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
+            if !valid_secret_key(k) {
                 return Err(());
             }
             out.push(Placeholder::Secret(k));
@@ -256,6 +256,11 @@ pub fn placeholders(s: &str) -> Result<Vec<Placeholder<'_>>, ()> {
         rest = &after[j + 2..];
     }
     Ok(out)
+}
+
+/// Khoá bí mật `{{secret:<key>}}`: `[a-z0-9_]`, không rỗng.
+pub fn valid_secret_key(k: &str) -> bool {
+    !k.is_empty() && k.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
 fn valid_input_name(n: &str) -> bool {

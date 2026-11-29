@@ -1,1 +1,633 @@
-//! Xem plan.md §Project Structure.
+//! Bề mặt điều khiển (contracts/control-surface.md): `Engine::call(Command) -> Reply`, sự kiện qua `Receiver<Event>`.
+use crate::i18n::{self, ErrorCode, Msg};
+use crate::secrets::{self, Account};
+use crate::skill::{self, FieldError, Skill, Status};
+use crate::store::{Settings, Store, StoreError};
+use chrono::{DateTime, Local, TimeDelta};
+use std::collections::HashMap;
+use std::fmt;
+use std::fs;
+use std::io;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::thread;
+use std::time::Duration;
+use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0};
+use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
+use windows::core::PCWSTR;
+
+/// Khoá liên tiến trình dùng chung cho ghi và chạy trong một phiên người dùng (FR-025).
+pub const WORKER_LOCK: &str = "Local\\teach-core-worker";
+
+/// Giá trị bí mật đi vào lõi; `Debug` không in giá trị.
+pub struct Secret(pub String);
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret(***)")
+    }
+}
+
+#[derive(Debug)]
+pub enum Command {
+    ListSkills,
+    GetSkill { name: String },
+    SaveSkill { name: String, skill: Box<Skill>, revision: String },
+    AnswerPrompt { id: PromptId, choice: Choice },
+    SetSecret { key: String, value: Secret },
+    DeleteSecret { key: String },
+    SecretExists { key: String },
+    GetSettings,
+    SaveSettings(Box<Settings>),
+    SetApiKey(Secret),
+    ApiKeySet,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reply {
+    Done,
+    Bool(bool),
+    Skills(Vec<SkillSummary>),
+    Skill { skill: Box<Skill>, revision: String },
+    Saved { revision: String, status_changed: bool },
+    Settings(Box<Settings>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SkillSummary {
+    pub name: String,
+    pub description: String,
+    /// `None`: `skill.yaml` không đọc hoặc không hợp lệ.
+    pub status: Option<Status>,
+    pub steps: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EngineError {
+    pub code: ErrorCode,
+    pub message: String,
+    pub fields: Vec<FieldError>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Activity {
+    Recording,
+    Running { run_id: String },
+}
+
+pub type PromptId = u64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptKind {
+    Approval,
+    Stuck,
+    UserInput,
+    MissingSecret,
+    ScheduleAsk,
+    TraceCleanup,
+}
+
+impl PromptKind {
+    /// Mã lựa chọn hợp lệ, cùng dạng `Choice::code`.
+    pub fn choices(self) -> &'static [&'static str] {
+        match self {
+            PromptKind::Approval => &["approve", "reject"],
+            PromptKind::Stuck | PromptKind::UserInput | PromptKind::MissingSecret => &["continue", "cancel"],
+            PromptKind::ScheduleAsk => &["run_now", "postpone", "skip"],
+            PromptKind::TraceCleanup => &["delete", "keep"],
+        }
+    }
+
+    pub fn allows(self, c: Choice) -> bool {
+        self.choices().contains(&c.code()) && c != Choice::Postpone(0)
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            PromptKind::Approval => "approval",
+            PromptKind::Stuck => "stuck",
+            PromptKind::UserInput => "user_input",
+            PromptKind::MissingSecret => "missing_secret",
+            PromptKind::ScheduleAsk => "schedule_ask",
+            PromptKind::TraceCleanup => "trace_cleanup",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Approve,
+    Reject,
+    Continue,
+    Cancel,
+    RunNow,
+    /// Số phút, ≥ 1.
+    Postpone(u32),
+    Skip,
+    Delete,
+    Keep,
+}
+
+impl Choice {
+    pub fn code(self) -> &'static str {
+        match self {
+            Choice::Approve => "approve",
+            Choice::Reject => "reject",
+            Choice::Continue => "continue",
+            Choice::Cancel => "cancel",
+            Choice::RunNow => "run_now",
+            Choice::Postpone(_) => "postpone",
+            Choice::Skip => "skip",
+            Choice::Delete => "delete",
+            Choice::Keep => "keep",
+        }
+    }
+
+    /// `approve`, `postpone 15`, `postpone(15)`…
+    pub fn parse(s: &str) -> Option<Choice> {
+        let s = s.trim();
+        if let Some(rest) = s.strip_prefix("postpone") {
+            let n = rest.trim().trim_start_matches('(').trim_end_matches(')').trim();
+            return n.parse().ok().filter(|m| *m >= 1).map(Choice::Postpone);
+        }
+        [
+            Choice::Approve,
+            Choice::Reject,
+            Choice::Continue,
+            Choice::Cancel,
+            Choice::RunNow,
+            Choice::Skip,
+            Choice::Delete,
+            Choice::Keep,
+        ]
+        .into_iter()
+        .find(|c| c.code() == s)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UserPrompt {
+    pub id: PromptId,
+    pub kind: PromptKind,
+    pub context: serde_json::Value,
+    pub choices: &'static [&'static str],
+    pub deadline: Option<DateTime<Local>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseReason {
+    Answered,
+    Expired,
+    Superseded,
+    RunEnded,
+    Invalidated,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptOutcome {
+    Answered(Choice),
+    Expired,
+    NoResponder,
+    Closed(CloseReason),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailReason {
+    ApprovalTimeout,
+    StuckTimeout,
+    NoResponder,
+}
+
+/// FR-050: prompt không có câu trả lời không bao giờ thành đồng ý. Trả lý do thất bại của lần chạy sở hữu prompt;
+/// `None` khi lần chạy không thất bại vì prompt này (đã trả lời, đã đóng vì lý do khác, hoặc prompt không thuộc lần chạy:
+/// `trace_cleanup` → giữ, `schedule_ask` → không chạy).
+pub fn fail_reason(kind: PromptKind, outcome: PromptOutcome) -> Option<FailReason> {
+    let owned_by_run = !matches!(kind, PromptKind::ScheduleAsk | PromptKind::TraceCleanup);
+    match outcome {
+        _ if !owned_by_run => None,
+        PromptOutcome::NoResponder => Some(FailReason::NoResponder),
+        PromptOutcome::Expired if kind == PromptKind::Approval => Some(FailReason::ApprovalTimeout),
+        PromptOutcome::Expired => Some(FailReason::StuckTimeout),
+        PromptOutcome::Answered(_) | PromptOutcome::Closed(_) => None,
+    }
+}
+
+/// Hạn chót của prompt thuộc lần chạy (FR-024, FR-044).
+pub fn run_prompt_timeout(settings: &Settings, scheduled: bool) -> Duration {
+    let minutes = if scheduled {
+        settings.schedule.approval_timeout_minutes
+    } else {
+        settings.budget.manual_prompt_timeout_minutes
+    };
+    Duration::from_secs(u64::from(minutes) * 60)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    Prompt(UserPrompt),
+    PromptClosed { id: PromptId, reason: CloseReason },
+}
+
+struct OpenPrompt {
+    kind: PromptKind,
+    owner: Option<String>,
+    reply: Sender<PromptOutcome>,
+}
+
+#[derive(Default)]
+struct Prompts {
+    last_id: PromptId,
+    open: HashMap<PromptId, OpenPrompt>,
+}
+
+struct Inner {
+    store: Store,
+    worker_lock: Vec<u16>,
+    settings: RwLock<Settings>,
+    events: Sender<Event>,
+    prompts: Mutex<Prompts>,
+    activity: Mutex<Option<Activity>>,
+}
+
+#[derive(Clone)]
+pub struct Engine {
+    inner: Arc<Inner>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+struct WorkerLock(HANDLE);
+
+impl WorkerLock {
+    fn try_acquire(name: &[u16]) -> Result<Option<WorkerLock>, String> {
+        // SAFETY: `name` kết thúc bằng NUL và sống qua lời gọi.
+        let h = unsafe { CreateMutexW(None, false, PCWSTR(name.as_ptr())) }.map_err(|e| e.to_string())?;
+        // SAFETY: `h` là handle mutex hợp lệ vừa tạo.
+        let r = unsafe { WaitForSingleObject(h, 0) };
+        if r == WAIT_OBJECT_0 || r == WAIT_ABANDONED {
+            Ok(Some(WorkerLock(h)))
+        } else {
+            // SAFETY: đóng handle ta vừa mở.
+            unsafe { _ = CloseHandle(h) };
+            Ok(None)
+        }
+    }
+}
+
+impl Drop for WorkerLock {
+    fn drop(&mut self) {
+        // SAFETY: Windows mutex thuộc luồng đã chờ nó; `WorkerLock` chỉ sống trên luồng worker đó.
+        unsafe {
+            _ = ReleaseMutex(self.0);
+            _ = CloseHandle(self.0);
+        }
+    }
+}
+
+struct ActivitySlot<'a> {
+    engine: &'a Engine,
+    _lock: WorkerLock,
+}
+
+impl Drop for ActivitySlot<'_> {
+    fn drop(&mut self) {
+        *lock(&self.engine.inner.activity) = None;
+    }
+}
+
+impl Engine {
+    pub fn open(store: Store) -> Result<(Engine, Receiver<Event>), EngineError> {
+        Engine::with_worker_lock(store, WORKER_LOCK)
+    }
+
+    /// Như `open` với tên khoá worker khác (test chạy song song không giành khoá thật).
+    pub fn with_worker_lock(store: Store, worker_lock: &str) -> Result<(Engine, Receiver<Event>), EngineError> {
+        let settings = store.load_settings().map_err(|e| store_error(i18n::Lang::default_from_windows(), e))?;
+        let (tx, rx) = mpsc::channel();
+        let inner = Inner {
+            store,
+            worker_lock: worker_lock.encode_utf16().chain(Some(0)).collect(),
+            settings: RwLock::new(settings),
+            events: tx,
+            prompts: Mutex::default(),
+            activity: Mutex::new(None),
+        };
+        Ok((Engine { inner: Arc::new(inner) }, rx))
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.inner.settings.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn lang(&self) -> i18n::Lang {
+        self.inner.settings.read().unwrap_or_else(|e| e.into_inner()).language
+    }
+
+    fn error(&self, code: ErrorCode) -> EngineError {
+        EngineError { code, message: i18n::text(self.lang(), &Msg::Error(code)), fields: Vec::new() }
+    }
+
+    fn invalid(&self, fields: Vec<FieldError>) -> EngineError {
+        EngineError { fields, ..self.error(ErrorCode::Invalid) }
+    }
+
+    fn emit(&self, e: Event) {
+        _ = self.inner.events.send(e);
+    }
+
+    pub fn call(&self, cmd: Command) -> Result<Reply, EngineError> {
+        let st = &self.inner.store;
+        let lang = self.lang();
+        let se = |e| store_error(lang, e);
+        match cmd {
+            Command::ListSkills => self.list_skills().map(Reply::Skills).map_err(se),
+            Command::GetSkill { name } => {
+                let (skill, revision) = st.load_skill(&name).map_err(se)?;
+                Ok(Reply::Skill { skill: Box::new(skill), revision })
+            }
+            Command::SaveSkill { name, skill, revision } => self.save_skill(&name, *skill, &revision),
+            Command::AnswerPrompt { id, choice } => self.answer_prompt(id, choice).map(|()| Reply::Done),
+            Command::SetSecret { key, value } => {
+                self.check_secret_key(&key)?;
+                self.check_non_empty("value", &value.0)?;
+                secrets::set(Account::Secret(&key), &value.0).map_err(|e| self.secret_error(e))?;
+                Ok(Reply::Done)
+            }
+            Command::DeleteSecret { key } => {
+                self.check_secret_key(&key)?;
+                secrets::delete(Account::Secret(&key)).map_err(|e| self.secret_error(e))?;
+                Ok(Reply::Done)
+            }
+            Command::SecretExists { key } => {
+                self.check_secret_key(&key)?;
+                secrets::exists(Account::Secret(&key)).map(Reply::Bool).map_err(|e| self.secret_error(e))
+            }
+            Command::GetSettings => Ok(Reply::Settings(Box::new(self.settings()))),
+            Command::SaveSettings(s) => self.save_settings(*s).map(|()| Reply::Done),
+            Command::SetApiKey(value) => {
+                self.check_non_empty("value", &value.0)?;
+                secrets::set(Account::ModelApiKey, &value.0).map_err(|e| self.secret_error(e))?;
+                Ok(Reply::Done)
+            }
+            Command::ApiKeySet => secrets::exists(Account::ModelApiKey).map(Reply::Bool).map_err(|e| self.secret_error(e)),
+        }
+    }
+
+    fn check_secret_key(&self, key: &str) -> Result<(), EngineError> {
+        if skill::valid_secret_key(key) { Ok(()) } else { Err(self.invalid(vec![field("key", "secret_key")])) }
+    }
+
+    fn check_non_empty(&self, name: &str, v: &str) -> Result<(), EngineError> {
+        if v.is_empty() { Err(self.invalid(vec![field(name, "required")])) } else { Ok(()) }
+    }
+
+    fn secret_error(&self, e: secrets::SecretError) -> EngineError {
+        let mut err = self.error(ErrorCode::Io);
+        err.message = format!("{}: {}", err.message, e.0);
+        err
+    }
+
+    fn list_skills(&self) -> Result<Vec<SkillSummary>, StoreError> {
+        let st = &self.inner.store;
+        let entries = match fs::read_dir(st.skills_dir()) {
+            Ok(e) => e,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(StoreError::Io(e.to_string())),
+        };
+        let mut names: Vec<String> = entries
+            .filter_map(Result::ok)
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| crate::store::valid_skill_name(n) && st.skill_path(n).is_file())
+            .collect();
+        names.sort();
+        Ok(names
+            .into_iter()
+            .map(|name| match st.load_skill(&name) {
+                Ok((s, _)) => SkillSummary { status: Some(s.status()), description: s.description, steps: s.steps.len(), name },
+                Err(_) => SkillSummary { name, description: String::new(), status: None, steps: 0 },
+            })
+            .collect())
+    }
+
+    fn save_skill(&self, name: &str, mut skill: Skill, revision: &str) -> Result<Reply, EngineError> {
+        let se = |e| store_error(self.lang(), e);
+        if skill.name != name {
+            return Err(self.invalid(vec![field("name", "mismatch")]));
+        }
+        skill.refresh_warnings();
+        let errs = skill.validate();
+        if !errs.is_empty() {
+            return Err(self.invalid(errs));
+        }
+        let (before, _) = self.inner.store.load_skill(name).map_err(se)?;
+        let revision = self.inner.store.save_skill(name, &skill, revision).map_err(se)?;
+        let status_changed = before.status() == Status::Ready && skill.status() == Status::Draft;
+        Ok(Reply::Saved { revision, status_changed })
+    }
+
+    fn save_settings(&self, mut s: Settings) -> Result<(), EngineError> {
+        let errs = validate_settings(&s);
+        if !errs.is_empty() {
+            return Err(self.invalid(errs));
+        }
+        let cur = self.settings();
+        let same_model = s.model.base_url == cur.model.base_url && s.model.name == cur.model.name;
+        s.model.data_notice_accepted = same_model && cur.model.data_notice_accepted;
+        self.inner.store.save_settings(&s).map_err(|e| store_error(self.lang(), e))?;
+        *self.inner.settings.write().unwrap_or_else(|e| e.into_inner()) = s;
+        Ok(())
+    }
+
+    pub fn activity(&self) -> Option<Activity> {
+        lock(&self.inner.activity).clone()
+    }
+
+    /// Chạy `job` trên luồng worker duy nhất, giữ khoá liên tiến trình tới khi `job` trả về (kể cả panic).
+    /// Đang có việc ở tiến trình này hoặc tiến trình khác cùng phiên → `busy` (FR-025).
+    pub fn start_job(&self, activity: Activity, job: impl FnOnce(&Engine) + Send + 'static) -> Result<(), EngineError> {
+        if self.activity().is_some() {
+            return Err(self.error(ErrorCode::Busy));
+        }
+        let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<bool, String>>(1);
+        let engine = self.clone();
+        thread::Builder::new()
+            .name("teach-worker".into())
+            .spawn(move || {
+                let lock_handle = match WorkerLock::try_acquire(&engine.inner.worker_lock) {
+                    Ok(Some(l)) => l,
+                    Ok(None) => {
+                        _ = ready_tx.send(Ok(false));
+                        return;
+                    }
+                    Err(e) => {
+                        _ = ready_tx.send(Err(e));
+                        return;
+                    }
+                };
+                *lock(&engine.inner.activity) = Some(activity);
+                let _slot = ActivitySlot { engine: &engine, _lock: lock_handle };
+                _ = ready_tx.send(Ok(true));
+                job(&engine);
+            })
+            .map_err(|e| self.io_error(e.to_string()))?;
+        match ready_rx.recv() {
+            Ok(Ok(true)) => Ok(()),
+            Ok(Err(e)) => Err(self.io_error(e)),
+            Ok(Ok(false)) | Err(_) => Err(self.error(ErrorCode::Busy)),
+        }
+    }
+
+    fn io_error(&self, detail: String) -> EngineError {
+        let mut err = self.error(ErrorCode::Io);
+        err.message = format!("{}: {detail}", err.message);
+        err
+    }
+
+    /// Phát prompt và chờ câu trả lời. Không ai nhận sự kiện → `NoResponder`; quá `timeout` → `Expired` và
+    /// `prompt_closed(expired)`. `owner`: run_id sở hữu prompt, để `close_run_prompts` đóng khi lần chạy kết thúc.
+    pub fn ask(
+        &self,
+        kind: PromptKind,
+        context: serde_json::Value,
+        owner: Option<&str>,
+        timeout: Option<Duration>,
+    ) -> PromptOutcome {
+        let (tx, rx) = mpsc::channel();
+        let deadline = timeout.and_then(|t| TimeDelta::from_std(t).ok()).and_then(|d| Local::now().checked_add_signed(d));
+        let prompt = {
+            let mut p = lock(&self.inner.prompts);
+            p.last_id += 1;
+            let id = p.last_id;
+            p.open.insert(id, OpenPrompt { kind, owner: owner.map(str::to_owned), reply: tx });
+            UserPrompt { id, kind, context, choices: kind.choices(), deadline }
+        };
+        let id = prompt.id;
+        if self.inner.events.send(Event::Prompt(prompt)).is_err() {
+            lock(&self.inner.prompts).open.remove(&id);
+            return PromptOutcome::NoResponder;
+        }
+        let got = match timeout {
+            Some(t) => rx.recv_timeout(t),
+            None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        match got {
+            Ok(o) => o,
+            Err(RecvTimeoutError::Timeout) => {
+                if self.take_prompt(id).is_some() {
+                    self.emit(Event::PromptClosed { id, reason: CloseReason::Expired });
+                    PromptOutcome::Expired
+                } else {
+                    rx.recv().unwrap_or(PromptOutcome::NoResponder)
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => PromptOutcome::NoResponder,
+        }
+    }
+
+    fn take_prompt(&self, id: PromptId) -> Option<OpenPrompt> {
+        lock(&self.inner.prompts).open.remove(&id)
+    }
+
+    fn answer_prompt(&self, id: PromptId, choice: Choice) -> Result<(), EngineError> {
+        let open = {
+            let mut p = lock(&self.inner.prompts);
+            match p.open.get(&id) {
+                Some(o) if o.kind.allows(choice) => p.open.remove(&id),
+                _ => None,
+            }
+        };
+        let open = open.ok_or_else(|| self.error(ErrorCode::Invalid))?;
+        _ = open.reply.send(PromptOutcome::Answered(choice));
+        self.emit(Event::PromptClosed { id, reason: CloseReason::Answered });
+        Ok(())
+    }
+
+    /// Đóng prompt còn mở; người đang chờ nhận `Closed(reason)`. Trả `false` nếu prompt đã đóng.
+    pub fn close_prompt(&self, id: PromptId, reason: CloseReason) -> bool {
+        let Some(open) = self.take_prompt(id) else { return false };
+        _ = open.reply.send(PromptOutcome::Closed(reason));
+        self.emit(Event::PromptClosed { id, reason });
+        true
+    }
+
+    pub fn close_run_prompts(&self, run_id: &str) {
+        let ids: Vec<PromptId> = lock(&self.inner.prompts)
+            .open
+            .iter()
+            .filter(|(_, o)| o.owner.as_deref() == Some(run_id))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            self.close_prompt(id, CloseReason::RunEnded);
+        }
+    }
+
+    /// Bên hiển thị không trả lời được (stdin đóng, không phải console): người chờ nhận `NoResponder` (FR-050).
+    pub fn no_responder(&self, id: PromptId) {
+        if let Some(open) = self.take_prompt(id) {
+            _ = open.reply.send(PromptOutcome::NoResponder);
+        }
+    }
+}
+
+fn field(name: &str, code: &'static str) -> FieldError {
+    FieldError { field: name.to_owned(), code }
+}
+
+fn store_error(lang: i18n::Lang, e: StoreError) -> EngineError {
+    let (code, detail) = match e {
+        StoreError::NotFound => (ErrorCode::NotFound, None),
+        StoreError::Conflict => (ErrorCode::Conflict, None),
+        StoreError::Invalid(m) => (ErrorCode::Invalid, Some(m)),
+        StoreError::Io(m) => (ErrorCode::Io, Some(m)),
+        StoreError::DiskFull => (ErrorCode::Io, Some("disk_full".to_owned())),
+    };
+    let base = i18n::text(lang, &Msg::Error(code));
+    let message = detail.map_or(base.clone(), |d| format!("{base}: {d}"));
+    EngineError { code, message, fields: Vec::new() }
+}
+
+/// FR-035: `https://`, hoặc `http://` chỉ tới loopback.
+fn allowed_base_url(url: &str) -> bool {
+    if url.starts_with("https://") {
+        return true;
+    }
+    let Some(rest) = url.strip_prefix("http://") else { return false };
+    let authority = rest.split('/').next().unwrap_or_default();
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    };
+    host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+fn validate_settings(s: &Settings) -> Vec<FieldError> {
+    let mut errs = Vec::new();
+    if s.version != 1 {
+        errs.push(field("version", "unsupported"));
+    }
+    if !s.model.base_url.is_empty() && !allowed_base_url(&s.model.base_url) {
+        errs.push(field("model.base_url", "url"));
+    }
+    let positive = [
+        ("model.timeout_seconds", s.model.timeout_seconds),
+        ("budget.max_minutes", s.budget.max_minutes),
+        ("budget.max_model_calls", s.budget.max_model_calls),
+        ("budget.max_step_minutes", s.budget.max_step_minutes),
+        ("budget.manual_prompt_timeout_minutes", s.budget.manual_prompt_timeout_minutes),
+        ("schedule.idle_minutes", s.schedule.idle_minutes),
+        ("schedule.ask_timeout_minutes", s.schedule.ask_timeout_minutes),
+        ("schedule.approval_timeout_minutes", s.schedule.approval_timeout_minutes),
+        ("keep_runs_per_skill", s.keep_runs_per_skill),
+    ];
+    errs.extend(positive.into_iter().filter(|(_, v)| *v == 0).map(|(n, _)| field(n, "range")));
+    let keys = [
+        ("hotkeys.emergency_stop", &s.hotkeys.emergency_stop),
+        ("hotkeys.record_pause", &s.hotkeys.record_pause),
+        ("hotkeys.record_stop", &s.hotkeys.record_stop),
+    ];
+    errs.extend(keys.into_iter().filter(|(_, v)| v.trim().is_empty()).map(|(n, _)| field(n, "required")));
+    errs
+}

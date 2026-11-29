@@ -1,4 +1,411 @@
-fn main() {
-    eprintln!("teach: chưa có lệnh nào (xem contracts/storage-files.md §Dòng lệnh)");
-    std::process::exit(2);
+use std::io::{self, BufRead, Write};
+use std::process::ExitCode;
+use std::sync::mpsc::Receiver;
+use std::thread;
+use teach_core::engine::{Choice, Command, Engine, EngineError, Event, Reply, Secret, UserPrompt};
+use teach_core::i18n::Lang;
+use teach_core::skill::Status;
+use teach_core::store::Store;
+use windows::Win32::System::Console::{
+    CONSOLE_MODE, ENABLE_ECHO_INPUT, GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE, SetConsoleMode,
+};
+
+const USAGE: &str = "\
+teach record \"<goal>\"
+teach run <skill> [--input k=v]... [--trial] [--no-model] [--corrupt-step <step>] [--inject-dialog-at <step>]
+teach skill list | show <skill> | patches <skill> [--keep|--undo <patch_id>]
+teach skill set <skill> <step> [--approval on|off] [--repeat-safe on|off]
+teach skill param <skill> <step> --from <i> --to <j> --name <n> [--description <d>] [--example <e>]
+teach skill secret <skill> <step> --key <k>
+teach skill confirm <skill> <run_id>
+teach config set-model --url <u> --name <n> | set-key | accept-notice
+teach secret set <key>
+teach eval [--cases <file>] [--publish]
+teach bench <dir> --mode 1|2|3
+teach probe-model
+teach schedule list | add | rm | history | watch";
+
+#[derive(Debug, PartialEq)]
+enum Cli {
+    Record { goal: String },
+    Run { skill: String, inputs: Vec<(String, String)>, trial: bool, no_model: bool, corrupt_step: Option<u32>, inject_dialog_at: Option<u32> },
+    SkillList,
+    SkillShow { skill: String },
+    SkillPatches { skill: String, keep: Option<String>, undo: Option<String> },
+    SkillSet { skill: String, step: u32, approval: Option<bool>, repeat_safe: Option<bool> },
+    SkillParam { skill: String, step: u32, from: u32, to: u32, name: String, description: Option<String>, example: Option<String> },
+    SkillSecret { skill: String, step: u32, key: String },
+    SkillConfirm { skill: String, run_id: String },
+    ConfigSetModel { url: String, name: String },
+    ConfigSetKey,
+    ConfigAcceptNotice,
+    SecretSet { key: String },
+    Eval { cases: Option<String>, publish: bool },
+    Bench { dir: String, mode: u8 },
+    ProbeModel,
+    Schedule { sub: String, args: Vec<String> },
+}
+
+struct Args(Vec<String>);
+
+impl Args {
+    fn flag(&mut self, name: &str) -> bool {
+        let before = self.0.len();
+        self.0.retain(|a| a != name);
+        before != self.0.len()
+    }
+
+    fn opt(&mut self, name: &str) -> Result<Option<String>, String> {
+        let Some(i) = self.0.iter().position(|a| a == name) else { return Ok(None) };
+        if i + 1 >= self.0.len() {
+            return Err(format!("{name} needs a value"));
+        }
+        let v = self.0.remove(i + 1);
+        self.0.remove(i);
+        Ok(Some(v))
+    }
+
+    fn opts(&mut self, name: &str) -> Result<Vec<String>, String> {
+        let mut out = Vec::new();
+        while let Some(v) = self.opt(name)? {
+            out.push(v);
+        }
+        Ok(out)
+    }
+
+    fn req(&mut self, name: &str) -> Result<String, String> {
+        self.opt(name)?.ok_or_else(|| format!("missing {name}"))
+    }
+
+    fn positional<const N: usize>(self) -> Result<[String; N], String> {
+        if let Some(f) = self.0.iter().find(|a| a.starts_with("--")) {
+            return Err(format!("unknown option {f}"));
+        }
+        let n = self.0.len();
+        self.0.try_into().map_err(|_| format!("expected {N} argument(s), got {n}"))
+    }
+}
+
+fn num<T: std::str::FromStr>(s: &str, what: &str) -> Result<T, String> {
+    s.parse().map_err(|_| format!("{what}: not a number: {s}"))
+}
+
+fn on_off(v: Option<String>, what: &str) -> Result<Option<bool>, String> {
+    v.map(|s| match s.as_str() {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err(format!("{what}: expected on|off")),
+    })
+    .transpose()
+}
+
+fn parse(argv: Vec<String>) -> Result<Cli, String> {
+    let mut it = argv.into_iter();
+    let cmd = it.next().ok_or("missing command")?;
+    let sub = |it: &mut std::vec::IntoIter<String>| it.next().ok_or_else(|| format!("{cmd}: missing subcommand"));
+    let cli = match cmd.as_str() {
+        "record" => {
+            let [goal] = Args(it.collect()).positional()?;
+            Cli::Record { goal }
+        }
+        "run" => {
+            let mut a = Args(it.collect());
+            let inputs = a
+                .opts("--input")?
+                .into_iter()
+                .map(|kv| kv.split_once('=').map(|(k, v)| (k.to_owned(), v.to_owned())).ok_or(format!("--input {kv}: expected k=v")))
+                .collect::<Result<_, _>>()?;
+            let trial = a.flag("--trial");
+            let no_model = a.flag("--no-model");
+            let corrupt_step = a.opt("--corrupt-step")?.map(|s| num(&s, "--corrupt-step")).transpose()?;
+            let inject_dialog_at = a.opt("--inject-dialog-at")?.map(|s| num(&s, "--inject-dialog-at")).transpose()?;
+            let [skill] = a.positional()?;
+            Cli::Run { skill, inputs, trial, no_model, corrupt_step, inject_dialog_at }
+        }
+        "skill" => {
+            let s = sub(&mut it)?;
+            let mut a = Args(it.collect());
+            match s.as_str() {
+                "list" => {
+                    a.positional::<0>()?;
+                    Cli::SkillList
+                }
+                "show" => {
+                    let [skill] = a.positional()?;
+                    Cli::SkillShow { skill }
+                }
+                "patches" => {
+                    let keep = a.opt("--keep")?;
+                    let undo = a.opt("--undo")?;
+                    if keep.is_some() && undo.is_some() {
+                        return Err("--keep and --undo are exclusive".into());
+                    }
+                    let [skill] = a.positional()?;
+                    Cli::SkillPatches { skill, keep, undo }
+                }
+                "set" => {
+                    let approval = on_off(a.opt("--approval")?, "--approval")?;
+                    let repeat_safe = on_off(a.opt("--repeat-safe")?, "--repeat-safe")?;
+                    let [skill, step] = a.positional()?;
+                    Cli::SkillSet { skill, step: num(&step, "step")?, approval, repeat_safe }
+                }
+                "param" => {
+                    let from = num(&a.req("--from")?, "--from")?;
+                    let to = num(&a.req("--to")?, "--to")?;
+                    let name = a.req("--name")?;
+                    let description = a.opt("--description")?;
+                    let example = a.opt("--example")?;
+                    let [skill, step] = a.positional()?;
+                    Cli::SkillParam { skill, step: num(&step, "step")?, from, to, name, description, example }
+                }
+                "secret" => {
+                    let key = a.req("--key")?;
+                    let [skill, step] = a.positional()?;
+                    Cli::SkillSecret { skill, step: num(&step, "step")?, key }
+                }
+                "confirm" => {
+                    let [skill, run_id] = a.positional()?;
+                    Cli::SkillConfirm { skill, run_id }
+                }
+                _ => return Err(format!("skill {s}: unknown subcommand")),
+            }
+        }
+        "config" => {
+            let s = sub(&mut it)?;
+            let mut a = Args(it.collect());
+            match s.as_str() {
+                "set-model" => {
+                    let url = a.req("--url")?;
+                    let name = a.req("--name")?;
+                    a.positional::<0>()?;
+                    Cli::ConfigSetModel { url, name }
+                }
+                "set-key" => {
+                    a.positional::<0>()?;
+                    Cli::ConfigSetKey
+                }
+                "accept-notice" => {
+                    a.positional::<0>()?;
+                    Cli::ConfigAcceptNotice
+                }
+                _ => return Err(format!("config {s}: unknown subcommand")),
+            }
+        }
+        "secret" => match sub(&mut it)?.as_str() {
+            "set" => {
+                let [key] = Args(it.collect()).positional()?;
+                Cli::SecretSet { key }
+            }
+            s => return Err(format!("secret {s}: unknown subcommand")),
+        },
+        "eval" => {
+            let mut a = Args(it.collect());
+            let cases = a.opt("--cases")?;
+            let publish = a.flag("--publish");
+            a.positional::<0>()?;
+            Cli::Eval { cases, publish }
+        }
+        "bench" => {
+            let mut a = Args(it.collect());
+            let mode = num(&a.req("--mode")?, "--mode")?;
+            if !(1..=3).contains(&mode) {
+                return Err("--mode: expected 1|2|3".into());
+            }
+            let [dir] = a.positional()?;
+            Cli::Bench { dir, mode }
+        }
+        "probe-model" => {
+            Args(it.collect()).positional::<0>()?;
+            Cli::ProbeModel
+        }
+        "schedule" => {
+            let s = sub(&mut it)?;
+            if !["list", "add", "rm", "history", "watch"].contains(&s.as_str()) {
+                return Err(format!("schedule {s}: unknown subcommand"));
+            }
+            Cli::Schedule { sub: s, args: it.collect() }
+        }
+        _ => return Err(format!("{cmd}: unknown command")),
+    };
+    Ok(cli)
+}
+
+fn t(lang: Lang, vi: &'static str, en: &'static str) -> &'static str {
+    if lang == Lang::Vi { vi } else { en }
+}
+
+fn stdin_is_console() -> bool {
+    let mut mode = CONSOLE_MODE(0);
+    // SAFETY: handle chuẩn của tiến trình; `mode` sống qua lời gọi.
+    unsafe { GetStdHandle(STD_INPUT_HANDLE).is_ok_and(|h| GetConsoleMode(h, &mut mode).is_ok()) }
+}
+
+fn read_line() -> Option<String> {
+    let mut s = String::new();
+    match io::stdin().lock().read_line(&mut s) {
+        Ok(0) | Err(_) => None,
+        Ok(_) => Some(s.trim_end_matches(['\r', '\n']).to_owned()),
+    }
+}
+
+fn read_secret_line() -> Option<String> {
+    let mut mode = CONSOLE_MODE(0);
+    // SAFETY: handle chuẩn của tiến trình; chế độ cũ được khôi phục ngay sau khi đọc.
+    let console = unsafe { GetStdHandle(STD_INPUT_HANDLE).ok().filter(|h| GetConsoleMode(*h, &mut mode).is_ok()) };
+    if let Some(h) = console {
+        unsafe { _ = SetConsoleMode(h, mode & !ENABLE_ECHO_INPUT) };
+    }
+    let line = read_line();
+    if let Some(h) = console {
+        unsafe { _ = SetConsoleMode(h, mode) };
+        eprintln!();
+    }
+    line.filter(|s| !s.is_empty())
+}
+
+fn print_prompt(lang: Lang, p: &UserPrompt) {
+    let deadline = p.deadline.map(|d| d.format(" (%H:%M)").to_string()).unwrap_or_default();
+    eprintln!("[{}] {}{deadline}", p.id, p.kind.code());
+    if !p.context.is_null() {
+        eprintln!("{}", serde_json::to_string_pretty(&p.context).unwrap_or_default());
+    }
+    eprint!("{} ({}): ", t(lang, "Chọn", "Choose"), p.choices.join(" / "));
+    _ = io::stderr().flush();
+}
+
+/// FR-050: stdin không phải console hoặc đã đóng → không bao giờ đồng ý, báo `no_responder` cho lõi.
+fn console_responder(engine: Engine, events: Receiver<Event>) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        let lang = engine.settings().language;
+        let interactive = stdin_is_console();
+        for ev in events {
+            let Event::Prompt(p) = ev else { continue };
+            if !interactive {
+                engine.no_responder(p.id);
+                continue;
+            }
+            // ponytail: đọc stdin chặn; prompt hết hạn trong lúc chờ thì câu trả lời sau đó nhận `invalid`. Cần đọc không chặn nếu CLI phải đóng hộp hỏi ngay khi có prompt_closed.
+            loop {
+                print_prompt(lang, &p);
+                let Some(line) = read_line() else {
+                    engine.no_responder(p.id);
+                    break;
+                };
+                let Some(choice) = Choice::parse(&line).filter(|c| p.kind.allows(*c)) else { continue };
+                if engine.call(Command::AnswerPrompt { id: p.id, choice }).is_err() {
+                    eprintln!("{}", t(lang, "Yêu cầu này đã đóng.", "This request is already closed."));
+                }
+                break;
+            }
+        }
+    })
+}
+
+fn status_code(s: Option<Status>) -> &'static str {
+    match s {
+        Some(Status::Ready) => "ready",
+        Some(Status::Draft) => "draft",
+        None => "invalid",
+    }
+}
+
+fn exec(engine: &Engine, cli: Cli) -> Result<ExitCode, EngineError> {
+    let lang = engine.settings().language;
+    match cli {
+        Cli::SkillList => {
+            if let Reply::Skills(list) = engine.call(Command::ListSkills)? {
+                for s in list {
+                    println!("{:<32} {:<8} {:>3}  {}", s.name, status_code(s.status), s.steps, s.description);
+                }
+            }
+        }
+        Cli::SkillShow { skill } => {
+            if let Reply::Skill { skill, revision } = engine.call(Command::GetSkill { name: skill })? {
+                println!("# status: {}  revision: {revision}", status_code(Some(skill.status())));
+                print!("{}", skill.to_yaml().unwrap_or_default());
+            }
+        }
+        Cli::ConfigSetModel { url, name } => {
+            let mut s = engine.settings();
+            s.model.base_url = url;
+            s.model.name = name;
+            engine.call(Command::SaveSettings(Box::new(s)))?;
+        }
+        Cli::ConfigSetKey => {
+            eprint!("API key: ");
+            let Some(v) = read_secret_line() else { return Ok(ExitCode::from(1)) };
+            engine.call(Command::SetApiKey(Secret(v)))?;
+        }
+        Cli::SecretSet { key } => {
+            eprint!("{key}: ");
+            let Some(v) = read_secret_line() else { return Ok(ExitCode::from(1)) };
+            engine.call(Command::SetSecret { key, value: Secret(v) })?;
+        }
+        other => {
+            eprintln!("{}: {other:?}", t(lang, "Lệnh này chưa có trong bản lõi hiện tại", "This command is not available in this core build yet"));
+            return Ok(ExitCode::from(2));
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn main() -> ExitCode {
+    let cli = match parse(std::env::args().skip(1).collect()) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("teach: {e}\n\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let opened = Store::open_default().map_err(|e| e.to_string()).and_then(|st| Engine::open(st).map_err(|e| e.message));
+    let (engine, events) = match opened {
+        Ok(x) => x,
+        Err(m) => {
+            eprintln!("teach: {m}");
+            return ExitCode::from(1);
+        }
+    };
+    let _responder = console_responder(engine.clone(), events);
+    match exec(&engine, cli) {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("teach: {}", e.message);
+            for f in &e.fields {
+                eprintln!("  {}: {}", f.field, f.code);
+            }
+            ExitCode::from(1)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(s: &str) -> Result<Cli, String> {
+        parse(s.split_whitespace().map(String::from).collect())
+    }
+
+    #[test]
+    fn parses_contract_commands() {
+        assert_eq!(
+            p("run demo --input a=1 --input b=x=y --trial --corrupt-step 3"),
+            Ok(Cli::Run {
+                skill: "demo".into(),
+                inputs: vec![("a".into(), "1".into()), ("b".into(), "x=y".into())],
+                trial: true,
+                no_model: false,
+                corrupt_step: Some(3),
+                inject_dialog_at: None,
+            })
+        );
+        assert_eq!(p("skill set demo 2 --approval on"), Ok(Cli::SkillSet { skill: "demo".into(), step: 2, approval: Some(true), repeat_safe: None }));
+        assert_eq!(p("config set-model --name m --url https://x/v1"), Ok(Cli::ConfigSetModel { url: "https://x/v1".into(), name: "m".into() }));
+        assert_eq!(p("bench skills --mode 2"), Ok(Cli::Bench { dir: "skills".into(), mode: 2 }));
+        assert_eq!(p("skill list"), Ok(Cli::SkillList));
+
+        for bad in ["", "run", "run demo --bogus", "skill set demo x", "skill set demo 1 --approval yes", "bench d --mode 4", "skill patches d --keep 1 --undo 2", "skill list extra", "config set-model --url u"] {
+            assert!(p(bad).is_err(), "{bad:?} should fail");
+        }
+    }
 }
