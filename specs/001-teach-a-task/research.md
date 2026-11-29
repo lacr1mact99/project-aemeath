@@ -178,3 +178,26 @@ Chỉ các phép đo chạy được không cần người thao tác. Mọi mụ
 - **D-1 (đã chốt)**: `Gate` đúng thiết kế. Không phương án nào loại được tác dụng muộn khi app đích treo. Chốt: SendInput mặc định cho `click`/`type` (không chặn worker); `SetValue` chỉ kèm `TransactionTimeout = 5 s` qua `CUIAutomation8`; `Invoke` chỉ khi SendInput không áp dụng được (phần tử ngoài màn hình), ghi giới hạn vào README. Ngưỡng "tác dụng muộn > 1 s" của plan D-1 bị vượt ở mọi cách gửi khi app treo → cần sửa câu chữ plan/spec về `late_effect_possible` thay vì coi là trượt.
 - **D-2 (đã chốt, plan D-2)**: cửa sổ `RegisterHotKey` ở **luồng riêng**; khi đăng ký được, hook chỉ quan sát tổ hợp dừng khẩn cấp (không nuốt). Đo lại: `spike_hotkeys --self-test 10` → hook 10/10, `WM_HOTKEY` 10/10 (`--no-hotkey`: hook 10/10, nuốt 10/10); `spike_hookloss --mode force` → `WM_HOTKEY` đến từng lần trong lúc hook kẹt (~415 ms sau khi phát hiện, khi Windows bỏ qua hook quá hạn) thay vì dồn tới khi hook hết kẹt. Còn mở: chứng minh Windows thực sự gỡ hook và thời gian phát hiện ≤ 1 s (FR-053), kiểm Esc không lọt vào ứng dụng đích (0.8, người đo). Tổ hợp mặc định `Ctrl+Alt+Esc` giữ nguyên (không bị chiếm trên máy dev); kiểm lại trên máy công ty. Hệ quả: hai tiến trình lõi không cùng đăng ký được — tiến trình đến sau chỉ còn đường hook, cảnh báo như plan D-2.
 - **`RECORD_LAG_LIMIT_MS`**: chưa chốt — cần đo với recorder thật + UIA thật ở tốc độ thao tác người.
+
+### Máy công ty, lượt 0 (2026-11-28, đo thay thế **không có Rust**; **chưa đóng cổng B**)
+
+Máy công ty chưa có Rust và chưa nhận thư mục `teach-m0` (runbook Cách A), nên **không spike nào chạy được**. Các dòng
+dưới đây đo bằng API/công cụ có sẵn (PowerShell 5.1, unpackaged như `teach.exe`). Đây là đo thay thế, **không** dùng để
+đánh dấu T008/T012/T013b.
+
+**Môi trường**: Windows 10 Enterprise LTSC 2021 (21H2, 19044.5131); một màn hình 1280×720, DPI 144 (150 %); ngôn ngữ
+en-US + zh-Hans-CN (Microsoft Pinyin), **không có bộ gõ tiếng Việt**; Edge 136.0.3240.64; **không có Office**; proxy hệ
+thống tắt (không `ProxyServer`/`AutoConfigURL`); `github.com`, `static.rust-lang.org`, `index.crates.io` trả 200;
+`Get-WindowsCapability -Online` bị chặn quyền (DISM cần admin).
+
+| # | Kết quả | Trạng thái |
+|---|---|---|
+| 0.6a | `OcrEngine` tải được từ tiến trình unpackaged; `AvailableRecognizerLanguages` = `en-US`, `zh-Hans-CN`; `IsLanguageSupported(vi-VN) = False`; tạo được engine `en-US` và `TryCreateFromUserProfileLanguages`. Khớp R-5. Chưa đo từ exe thật và kiểu phân phối plan 002 (D-3). | Đạt gián tiếp — cần `spike_ocr` |
+| 0.6b | Engine en-US, bỏ dấu + Levenshtein như spike: **7/10** (trượt `Huỷ` không đọc được, `Đóng→D6ng` d=2, `Thanh toán` không đọc được), ~73 ms. Nhãn render bằng GDI+ `DrawString`, khác `spike_ocr` (ClearType, PerMonitorV2) — **không kết luận** từ số này. Điểm yếu trùng R-5: `Đ` bị đọc thành `D6`, nhãn ngắn. | Không kết luận — cần `spike_ocr` |
+| 0.9 | `CredWriteW` + `CRED_PERSIST_LOCAL_MACHINE`: ghi/đọc (`Persist = 2`)/xoá đúng, sau xoá `CredRead` lỗi 1168. Đường `secrets.rs` đã chọn chạy được trên máy công ty. | Đạt |
+| 0.8 (một phần) | `RegisterHotKey` `Ctrl+Alt+Esc`, `Ctrl+Alt+P`, `Ctrl+Alt+S` trên cửa sổ message-only đều đăng ký được → tổ hợp mặc định D-2 không bị chiếm. Chưa đo hook quan sát/nuốt và 20/20. | Đạt phần tổ hợp rảnh |
+| 0.14 (thông tin) | `LowLevelHooksTimeout` không có trong HKCU (mặc định, không bị GPO đặt). | Thông tin |
+| 0.1–0.5, 0.7, 0.10, 0.11, 0.13 | Cần exe (Cách A). 0.2/0.4 còn thiếu bộ gõ tiếng Việt; 0.4 thiếu Office/LibreOffice; 0.10 thiếu base URL/model/key DeepSeek + GLM. | Chặn |
+
+**Để mở chặn**: hỏi IT (exe tự build chưa ký, cài Rust, dùng API key để đo) → build Cách A, chép `teach-m0` sang → cài
+bộ gõ tiếng Việt và có Office/LibreOffice → chạy runbook §1–§3.
