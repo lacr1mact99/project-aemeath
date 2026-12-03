@@ -6,7 +6,7 @@
 version: 1
 language: vi
 model: {base_url: "https://llm.congty.local/v1", name: "deepseek-chat", timeout_seconds: 30,
-        data_notice_accepted: true}
+        data_notice_accepted: true, allow_plain_http: false}
 hotkeys: {emergency_stop: "Ctrl+Alt+Esc", record_pause: "Ctrl+Alt+P", record_stop: "Ctrl+Alt+S"}
 budget: {max_minutes: 30, max_model_calls: 20, max_repairs_per_step: 2, max_step_minutes: 3,
          manual_prompt_timeout_minutes: 60}
@@ -15,7 +15,8 @@ keep_runs_per_skill: 50
 start_with_windows: false
 ```
 
-Không có trường API key. Khi tải, nếu phát hiện chuỗi giống khoá trong file (trường lạ) → từ chối tải và
+`allow_plain_http` (mặc định `false`): cho phép `base_url` `http://` tới máy không phải loopback (FR-035); đổi
+giá trị đặt lại `data_notice_accepted`. Không có trường API key. Khi tải, nếu phát hiện chuỗi giống khoá trong file (trường lạ) → từ chối tải và
 báo lỗi, không ghi chuỗi đó vào log.
 
 ## `schedules.yaml`
@@ -106,7 +107,7 @@ CLI của lõi, dùng [bề mặt điều khiển](./control-surface.md); không
 | `teach run <skill> [--input k=v]... [--trial] [--no-model] [--corrupt-step <step>] [--inject-dialog-at <step>]` | chạy skill; yêu cầu người dùng hỏi ở console; `--trial` hỏi xác nhận sẵn sàng khi xong; các cờ còn lại tạo 3 chế độ của bộ đo | 0 thành công, 1 thất bại, 2 huỷ |
 | `teach skill list\|show <skill>\|patches <skill> [--keep\|--undo <patch_id>]` | xem skill, duyệt tự vá | 0 |
 | `teach skill set <skill> <step> [--approval on\|off] [--repeat-safe on\|off]` · `teach skill param <skill> <step> --from <i> --to <j> --name <n> [--description <d>] [--example <e>]` · `teach skill secret <skill> <step> --key <k>` · `teach skill confirm <skill> <run_id>` | sửa tối thiểu không cần sửa YAML tay: cờ phê duyệt, cờ `repeat_safe` (FR-028), đánh dấu tham số (FR-015), đổi `text` thành `{{secret:k}}` (FR-016), xác nhận lần chạy thử (FR-017); đi qua `save_skill`/`confirm_trial` | 0; `conflict`/`not_ready` → 1 |
-| `teach config set-model --url <u> --name <n>` · `teach config set-key` (đọc từ stdin, không echo) · `teach config accept-notice` · `teach secret set <key>` | cài đặt, bí mật | 0 |
+| `teach config set-model --url <u> --name <n> [--allow-plain-http]` · `teach config set-key` (đọc từ stdin, không echo) · `teach config accept-notice` · `teach secret set <key>` | cài đặt, bí mật | 0 |
 | `teach eval [--cases <file>] [--publish]` | chạy bộ câu hỏi mẫu với model trong cài đặt, in tỉ lệ đúng theo loại | 0 nếu ≥ 90% |
 | `teach bench <thư mục skill chuẩn> --mode 1\|2\|3` | chạy cả bộ 10 skill chuẩn ở một chế độ, in bảng kết quả | 0 nếu đạt ngưỡng |
 | `teach probe-model` | phép đo M0: giao thức, `json_schema`, phần suy nghĩ, độ trễ, 20 lần JSON một dòng | 0 nếu ≥ 19/20 |
