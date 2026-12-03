@@ -84,6 +84,25 @@ pub struct Step {
     pub warnings: Vec<String>,
 }
 
+impl Step {
+    fn non_text_strings(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        let window = self.window.as_ref();
+        let launch = self.launch.as_ref();
+        [
+            ("intent", Some(self.intent.as_str())),
+            ("keys", self.keys.as_deref()),
+            ("window.process", window.map(|w| w.process.as_str())),
+            ("window.title_contains", window.and_then(|w| w.title_contains.as_deref())),
+            ("window.process_path", window.and_then(|w| w.process_path.as_deref())),
+            ("launch.path", launch.map(|l| l.path.as_str())),
+        ]
+        .into_iter()
+        .filter_map(|(f, v)| v.map(|v| (f, v)))
+        .chain(launch.into_iter().flat_map(|l| l.args.iter().map(|a| ("launch.args", a.as_str()))))
+        .chain(self.target.iter().flatten().flat_map(|sel| sel.strings().map(|v| ("target", v))))
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct WindowMatch {
@@ -526,23 +545,24 @@ impl Skill {
             // Quy tắc 5: `expect`/`skip_if` không bí mật, không xy.
             let conds = s.expect.iter().enumerate().map(|(i, c)| (format!("{p}.expect[{i}]"), c));
             let conds = conds.chain(s.skip_if.iter().map(|c| (format!("{p}.skip_if"), c)));
+            let mut non_text: Vec<(String, &str)> = s.non_text_strings().map(|(f, v)| (format!("{p}.{f}"), v)).collect();
             for (cp, c) in conds {
                 if let Some(sel) = c.selector()
                     && (sel.xy_in_window.is_some() || sel.form().is_none() || sel.patch.is_some() || sel.at.is_some()) {
                         err(cp.clone(), "selector_form");
                     }
-                for st in c.strings() {
-                    match placeholders(st) {
-                        Err(MalformedPlaceholder) => err(cp.clone(), "bad_placeholder"),
-                        Ok(list) => {
-                            for ph in list {
-                                match ph {
-                                    Placeholder::Secret(_) => err(cp.clone(), "secret_not_allowed"),
-                                    Placeholder::Input(n) if !input_names.contains(n) => {
-                                        err(cp.clone(), "unknown_input")
-                                    }
-                                    Placeholder::Input(_) => {}
-                                }
+                non_text.extend(c.strings().into_iter().map(|st| (cp.clone(), st)));
+            }
+            // Quy tắc 4, 6: ngoài `text`, giữ chỗ chỉ được là Input đã khai báo.
+            for (fp, st) in non_text {
+                match placeholders(st) {
+                    Err(MalformedPlaceholder) => err(fp, "bad_placeholder"),
+                    Ok(list) => {
+                        for ph in list {
+                            match ph {
+                                Placeholder::Secret(_) => err(fp.clone(), "secret_not_allowed"),
+                                Placeholder::Input(n) if !input_names.contains(n) => err(fp.clone(), "unknown_input"),
+                                Placeholder::Input(_) => {}
                             }
                         }
                     }
@@ -601,7 +621,8 @@ impl Skill {
             return Err(MarkError::InvalidRange);
         }
         let replaced = format!("{}{{{{{}}}}}{}", &text[..from], input.name, &text[to..]);
-        if text[from..to].contains("{{") || placeholders(&replaced).is_err() {
+        let before = placeholders(text).map_err(|_| MarkError::BadPlaceholder)?.len();
+        if placeholders(&replaced).map_or(true, |after| after.len() != before + 1) {
             return Err(MarkError::BadPlaceholder);
         }
         let exists = self.inputs.iter().any(|i| i.name == input.name);

@@ -94,6 +94,23 @@ fn rule4_placeholders() {
 }
 
 #[test]
+fn rule4_placeholders_outside_text() {
+    let mut s = example();
+    s.steps[1].keys = Some("{{secret:cong_bao_cao}}".into());
+    assert!(has(&s, "steps[1].keys", "secret_not_allowed"));
+    let mut s = example();
+    s.steps[2].intent = "Gõ {{khong_co}}".into();
+    assert!(has(&s, "steps[2].intent", "unknown_input"));
+    let mut s = example();
+    let target = s.steps.iter_mut().find_map(|st| st.target.as_mut()).unwrap();
+    target[0].name = Some("{{secret:cong_bao_cao}}".into());
+    assert!(s.validate().iter().any(|e| e.field.ends_with(".target") && e.code == "secret_not_allowed"));
+    let mut s = example();
+    s.steps[2].intent = "a {{ b".into();
+    assert!(has(&s, "steps[2].intent", "bad_placeholder"));
+}
+
+#[test]
 fn rule5_expect_no_secret_no_xy() {
     let mut s = example();
     s.steps[2].expect = vec![Condition::TargetValueEquals("{{secret:cong_bao_cao}}".into())];
@@ -296,5 +313,7 @@ fn mark_parameter_rejects_range_that_breaks_a_placeholder() {
     assert_eq!(text_of(&s, 7), Some("{{a}} cáo 2026-W48.pdf"));
     assert_eq!(s.mark_parameter(7, 1, 3, input("b")), Err(MarkError::BadPlaceholder));
     assert_eq!(s.mark_parameter(7, 0, 9, input("b")), Err(MarkError::BadPlaceholder));
+    assert_eq!(s.mark_parameter(7, 0, 1, input("b")), Err(MarkError::BadPlaceholder));
+    assert_eq!(s.mark_parameter(7, 4, 5, input("b")), Err(MarkError::BadPlaceholder));
     assert_eq!(s, before);
 }

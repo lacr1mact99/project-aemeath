@@ -45,8 +45,6 @@ windows = { version = "0.62", features = [
     "Foundation_Collections",
 ] }
 image = { version = "0.25", default-features = false, features = ["png"] }
-ureq = { version = "3", features = ["platform-verifier"] }
-rustls-platform-verifier = "0.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde-saphyr = "2"
@@ -55,6 +53,8 @@ chrono = "0.4"
 
 
 [dev-dependencies]
-# chỉ spike dùng để đo: spike_secret (M0 0.9, lõi gọi CredWriteW trực tiếp), spike_capture (M0 0.7, lõi chụp bằng GDI)
+# chỉ spike dùng để đo: spike_secret (M0 0.9, lõi gọi CredWriteW trực tiếp), spike_capture (M0 0.7, lõi chụp bằng GDI); ureq chỉ spike_probe dùng tới T053
 keyring = "4"
 xcap = "0.9"
+ureq = { version = "3", features = ["platform-verifier"] }
+rustls-platform-verifier = "0.7"

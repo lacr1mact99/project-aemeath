@@ -1,7 +1,7 @@
 //! Bản ghi `events.jsonl` + `meta.yaml` — contracts/trace-format.md, data-model §Trace.
 
 use serde::{Deserialize, Serialize};
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::path::Path;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -202,16 +202,23 @@ pub struct Meta {
     pub screen: Screen,
 }
 
-/// Đọc `events.jsonl`; dòng nào vi phạm contract → lỗi kèm số dòng.
+/// Đọc `events.jsonl`; dòng nào vi phạm contract → lỗi kèm số dòng. Dòng cuối không phải JSON hoàn chỉnh
+/// (ghi dở khi tiến trình chết hoặc đầy đĩa) bị bỏ qua để giữ phần đã ghi (FR-003).
 pub fn read_events(path: &Path) -> Result<Vec<Event>, String> {
-    let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(text) => text,
+        Err(e) if e.error_len().is_none() => std::str::from_utf8(&bytes[..e.valid_up_to()]).unwrap_or_default(),
+        Err(e) => return Err(e.to_string()),
+    };
+    let lines: Vec<(usize, &str)> = text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()).collect();
     let mut out = Vec::new();
-    for (i, line) in std::io::BufReader::new(f).lines().enumerate() {
-        let line = line.map_err(|e| e.to_string())?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        let ev: Event = serde_json::from_str(&line).map_err(|e| format!("dòng {}: {e}", i + 1))?;
+    for (k, &(i, line)) in lines.iter().enumerate() {
+        let ev: Event = match serde_json::from_str(line) {
+            Ok(ev) => ev,
+            Err(e) if k + 1 == lines.len() && e.is_eof() => break,
+            Err(e) => return Err(format!("dòng {}: {e}", i + 1)),
+        };
         ev.check().map_err(|e| format!("dòng {}: {e}", i + 1))?;
         out.push(ev);
     }
@@ -273,5 +280,21 @@ mod tests {
         }
         // clipboard có nội dung → trường lạ
         assert!(serde_json::from_str::<Event>(r#"{"t_ms":1,"kind":"clipboard","op":"copy","source":"menu","cause_t_ms":0,"text":"x"}"#).is_err());
+    }
+
+    #[test]
+    fn read_events_drops_only_a_truncated_last_line() {
+        let dir = std::env::temp_dir().join(format!("teach_trace_tail_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("events.jsonl");
+        let ok = r#"{"t_ms":7000,"kind":"hotkey","keys":"Ctrl+S"}"#;
+        let cut = r#"{"t_ms":8000,"kind":"hotkey","keys":"Ctrl+Ạ"#.as_bytes();
+        let mut bytes = format!("{ok}\n").into_bytes();
+        bytes.extend_from_slice(&cut[..cut.len() - 1]);
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(read_events(&path).unwrap().len(), 1);
+        std::fs::write(&path, format!("{{\"t_ms\":1,\"ki\n{ok}\n")).unwrap();
+        assert!(read_events(&path).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

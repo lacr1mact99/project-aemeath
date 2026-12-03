@@ -80,7 +80,11 @@ pub fn compile(store: &Store, trace_dir: &Path, lang: Lang) -> Result<Compiled, 
             Err(e) => return Err(e.into()),
         }
     }
-    copy_shots(trace_dir, &store.skill_dir(&skill.name).join("shots"), built.iter().flat_map(|b| &b.shots))?;
+    let skill_dir = store.skill_dir(&skill.name);
+    if let Err(e) = copy_shots(trace_dir, &skill_dir.join("shots"), built.iter().flat_map(|b| &b.shots)) {
+        let _ = fs::remove_dir_all(&skill_dir);
+        return Err(e);
+    }
     let (_, revision) = store.load_skill(&skill.name)?;
     Ok(Compiled { skill_name: skill.name.clone(), skill, revision })
 }
@@ -327,7 +331,10 @@ fn build(events: &[Event], lang: Lang) -> Vec<Built> {
         let mut step = new_step(out.len() as u32 + 1, String::new(), action, wm);
         let msg = match (&e.kind, action) {
             (EventKind::Type { text, secret, .. }, _) => {
-                let typed = if *secret { "" } else { text.as_deref().map_or("", clean) };
+                let typed = match text.as_deref() {
+                    Some(t) if !*secret && !t.contains("{{") => t,
+                    _ => "",
+                };
                 step.text = Some(typed.to_string());
                 Msg::TypeInto { name: name.unwrap_or_else(|| "?".into()) }
             }
