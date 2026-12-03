@@ -288,11 +288,12 @@ impl Drop for WorkerLock {
 
 struct ActivitySlot<'a> {
     engine: &'a Engine,
-    _lock: WorkerLock,
+    lock: Option<WorkerLock>,
 }
 
 impl Drop for ActivitySlot<'_> {
     fn drop(&mut self) {
+        drop(self.lock.take());
         *lock(&self.engine.inner.activity) = None;
     }
 }
@@ -437,8 +438,10 @@ impl Engine {
             && s.model.name == cur.model.name
             && s.model.allow_plain_http == cur.model.allow_plain_http;
         s.model.data_notice_accepted = same_model && cur.model.data_notice_accepted;
-        self.inner.store.save_settings(&s).map_err(|e| store_error(self.lang(), e))?;
-        *self.inner.settings.write().unwrap_or_else(|e| e.into_inner()) = s;
+        let lang = self.lang();
+        let mut cached = self.inner.settings.write().unwrap_or_else(|e| e.into_inner());
+        self.inner.store.save_settings(&s).map_err(|e| store_error(lang, e))?;
+        *cached = s;
         Ok(())
     }
 
@@ -469,7 +472,7 @@ impl Engine {
                     }
                 };
                 *lock(&engine.inner.activity) = Some(activity);
-                let _slot = ActivitySlot { engine: &engine, _lock: lock_handle };
+                let _slot = ActivitySlot { engine: &engine, lock: Some(lock_handle) };
                 _ = ready_tx.send(Ok(true));
                 job(&engine);
             })
@@ -600,7 +603,10 @@ fn allowed_base_url(url: &str, allow_plain_http: bool) -> bool {
     if allow_plain_http {
         return !rest.is_empty();
     }
-    let authority = rest.split('/').next().unwrap_or_default();
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') || rest.contains('\\') {
+        return false;
+    }
     let host = match authority.strip_prefix('[') {
         Some(v6) => v6.split(']').next().unwrap_or_default(),
         None => authority.split(':').next().unwrap_or_default(),

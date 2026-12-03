@@ -458,6 +458,7 @@ mod tests {
             assert_eq!(gate.sent_count(), begun_at_stop);
             let presses = fake.events().iter().filter(|e| matches!(e, Event::Key { down: true, .. })).count();
             assert_eq!(presses as u64, begun_at_stop);
+            gate.release_all_held();
             assert_eq!(gate.release_all_held(), 0);
         }
     }

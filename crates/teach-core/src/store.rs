@@ -68,6 +68,24 @@ impl<E> From<StoreError> for UpdateError<E> {
     }
 }
 
+const ACCESS_DENIED: i32 = 5;
+const SHARING_VIOLATION: i32 = 32;
+
+/// Antivirus and indexers briefly open files without `FILE_SHARE_DELETE`, making the replace fail with
+/// ACCESS_DENIED / SHARING_VIOLATION; those are retried a few times.
+fn replace_with_retry(mut replace: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    let mut attempt = 0;
+    loop {
+        match replace() {
+            Err(e) if attempt < 5 && matches!(e.raw_os_error(), Some(ACCESS_DENIED | SHARING_VIOLATION)) => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(20 * attempt));
+            }
+            r => return r,
+        }
+    }
+}
+
 fn wide(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain(Some(0)).collect()
 }
@@ -237,11 +255,14 @@ impl Store {
             f.sync_all().map_err(io_err)?;
             drop(f);
             let (a, b) = (wide(tmp.as_os_str()), wide(path.as_os_str()));
-            // SAFETY: cả hai chuỗi kết thúc NUL và sống qua lời gọi.
-            unsafe {
-                MoveFileExW(PCWSTR(a.as_ptr()), PCWSTR(b.as_ptr()), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
-            }
-            .map_err(|e| io_err(io::Error::from_raw_os_error(e.code().0 & 0xFFFF)))
+            let replace = || {
+                // SAFETY: cả hai chuỗi kết thúc NUL và sống qua lời gọi.
+                unsafe {
+                    MoveFileExW(PCWSTR(a.as_ptr()), PCWSTR(b.as_ptr()), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+                }
+                .map_err(|e| io::Error::from_raw_os_error(e.code().0 & 0xFFFF))
+            };
+            replace_with_retry(replace).map_err(io_err)
         })();
         if res.is_err() {
             _ = fs::remove_file(&tmp);

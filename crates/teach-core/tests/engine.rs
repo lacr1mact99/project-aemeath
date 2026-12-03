@@ -269,7 +269,16 @@ fn plain_http_only_to_loopback_unless_allowed() {
     for ok in ["http://127.0.0.1:8080/v1", "http://localhost/v1", "http://[::1]:9000/v1", "https://llm.corp/v1"] {
         assert!(try_url(ok, false), "{ok}");
     }
-    for bad in ["http://llm.corp/v1", "http://127.0.0.1.evil.com/v1", "http://10.0.0.5/v1", "ftp://127.0.0.1"] {
+    for bad in [
+        "http://llm.corp/v1",
+        "http://127.0.0.1.evil.com/v1",
+        "http://10.0.0.5/v1",
+        "ftp://127.0.0.1",
+        "http://127.0.0.1:80@evil.example/v1",
+        "http://localhost@evil.example/v1",
+        r"http://localhost\@evil.example/v1",
+        "http://[::1]@evil.example/v1",
+    ] {
         assert!(!try_url(bad, false), "{bad}");
     }
     for ok in ["http://llm.corp/v1", "http://10.0.0.5:8000/v1"] {

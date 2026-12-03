@@ -323,7 +323,13 @@ fn exec(engine: &Engine, cli: Cli) -> Result<ExitCode, EngineError> {
         Cli::SkillShow { skill } => {
             if let Reply::Skill { skill, revision } = engine.call(Command::GetSkill { name: skill })? {
                 println!("# status: {}  revision: {revision}", status_code(Some(skill.status())));
-                print!("{}", skill.to_yaml().unwrap_or_default());
+                match skill.to_yaml() {
+                    Ok(yaml) => print!("{yaml}"),
+                    Err(e) => {
+                        eprintln!("teach: {e}");
+                        return Ok(ExitCode::from(1));
+                    }
+                }
             }
         }
         Cli::ConfigSetModel { url, name, allow_plain_http } => {
@@ -352,7 +358,14 @@ fn exec(engine: &Engine, cli: Cli) -> Result<ExitCode, EngineError> {
 }
 
 fn main() -> ExitCode {
-    let cli = match parse(std::env::args().skip(1).collect()) {
+    let args: Result<Vec<String>, _> = std::env::args_os().skip(1).map(|a| a.into_string()).collect();
+    let Ok(args) = args else {
+        eprintln!("teach: argument is not valid Unicode
+
+{USAGE}");
+        return ExitCode::from(2);
+    };
+    let cli = match parse(args) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("teach: {e}\n\n{USAGE}");

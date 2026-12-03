@@ -75,7 +75,11 @@ pub(crate) fn get(acc: Account) -> Result<Option<String>, SecretError> {
             Err(e) => return Err(SecretError(format!("CredReadW: 0x{:08x}", e.code().0))),
         }
         let c = &*p;
-        let bytes = std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize);
+        let bytes = if c.CredentialBlob.is_null() || c.CredentialBlobSize == 0 {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize)
+        };
         let v = String::from_utf8(bytes.to_vec()).map_err(|_| SecretError("not utf-8".into()));
         CredFree(p as *const _);
         v.map(Some)
