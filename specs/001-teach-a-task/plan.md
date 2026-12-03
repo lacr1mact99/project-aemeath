@@ -126,6 +126,27 @@ Cổng (1) trượt → chọn trước khi xây phần dựa vào OCR: (a) spar
 `vie` (thêm dep C, Nguyên tắc VII), hoặc (c) bỏ `ocr_text` khỏi MVP — app không UIA chỉ còn `xy_in_window`
 (FR-008). Recorder/runner không phụ thuộc OCR cho tới khi cổng (1) đạt.
 
+**D-4. Khoá phiên do WTS quyết, poll chỉ để thấy màn hình bảo mật** (FR-001, FR-022, FR-043). `spike_session` trên
+máy công ty (2026-12-01, cả `--simulate record` lẫn `run`) cho:
+
+- **WTS bắt khoá/mở khoá 5/5 + 5/5** (`WTS_SESSION_LOCK`/`UNLOCK`), nhưng **không phát sự kiện nào cho UAC**.
+- **`OpenInputDesktop` là đường duy nhất thấy UAC**: trả `ERR(0x80070005)` trong suốt thời gian hộp UAC hiện (5/5
+  lần, không kèm sự kiện WTS) — poll 250 ms bắt trong một chu kỳ.
+- **Poll báo nhầm `Default` khi phiên đang khoá** (2 lần trong lượt `record`, ≥2 lần ở mỗi mốc khoá trong lượt
+  `run`, cách sự kiện `LOCK` vài trăm ms). ⇒ `OpenInputDesktop` **không** dùng được để kết luận "chưa khoá".
+
+Vì vậy:
+
+- **Trạng thái khoá** lấy từ WTS: `LOCK` → khoá, giữ tới `UNLOCK`; khi khởi động truy vấn một lần
+  (`WTSQuerySessionInformationW` `WTSSessionInfoEx` → `WTS_SESSIONSTATE_LOCK`), không suy từ `OpenInputDesktop`.
+  Khoá/`WTS_REMOTE_DISCONNECT` → dừng ghi/tạm dừng run (FR-001, FR-022); lịch chuyển `waiting_unlock` (FR-043).
+- **Poll `OpenInputDesktop`** chỉ để phát hiện màn hình bảo mật (UAC/logon): lỗi mở → tạm dừng; mở lại được `Default`
+  → tiếp tục chờ người dùng, **không** tự coi là mở khoá. Chu kỳ 5 s khi rảnh, 1 s khi đang ghi/chạy (UAC → dừng
+  ≤ 1 s, khớp FR-022/SC-003).
+- **Còn mở**: RDP ngắt/nối lại (`WTS_REMOTE_DISCONNECT`) **không đo được** — máy công ty không có đường nào mở RDP; giữ
+  giả định xử lý như khoá theo Edge Case spec. Nếu môi trường M2 có phiên RDP thì kiểm bổ sung. UAC trong lượt đo đã
+  được người đo xác nhận (5 hộp `Start-Process cmd -Verb RunAs`).
+
 ## Constitution Check
 
 *GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*

@@ -130,7 +130,7 @@ Thay đổi so với bản nháp gốc v0.3 §5 (`git show d6e355c:specs/001-tea
 | Cron | **(đổi)** `croner` (5 trường, xử lý DST theo giờ địa phương qua `chrono`) | `cron` 0.17 bắt buộc 7 trường. croner 5.0 rất mới → ghim phiên bản, có test DST |
 | Thời gian | `chrono` | |
 | Máy rảnh | `GetLastInputInfo` | so với `idle_minutes` |
-| Khoá phiên | `WTSRegisterSessionNotification` trên cửa sổ message-only ở luồng nền (cùng luồng với hook); dự phòng poll `OpenInputDesktop` mỗi 5 s | **[M0]** `spike_session` (quickstart 0.11): khoá/mở khoá, UAC, RDP ngắt/nối lại, cửa sổ RDP thu nhỏ — đo thời gian từ sự kiện tới lúc ghi/chạy tạm dừng |
+| Khoá phiên | `WTSRegisterSessionNotification` trên cửa sổ message-only ở luồng nền (cùng luồng với hook); dự phòng poll `OpenInputDesktop` mỗi 5 s | **[M0]** `spike_session` (quickstart 0.11): khoá/mở khoá, UAC, RDP ngắt/nối lại, cửa sổ RDP thu nhỏ — đo thời gian từ sự kiện tới lúc ghi/chạy tạm dừng. **Cty 2026-12-01**: WTS bắt khoá/mở 5/5 nhưng **không** bắt UAC; `OpenInputDesktop` là đường duy nhất thấy UAC (ERR 0x80070005) nhưng báo nhầm cả lúc đang khoá → trạng thái khoá lấy từ WTS (giữ tới `UNLOCK`), poll chỉ để phát hiện màn hình bảo mật (UAC) |
 | Chụp màn hình | `xcap` 0.9 | issue Windows mở về DPI/vị trí cửa sổ (#143) → **[M0]**; dự phòng GDI `BitBlt` qua `windows` |
 | PNG | `image` (chỉ codec png) | che vùng mật khẩu + ghi file |
 
@@ -173,31 +173,38 @@ Chỉ các phép đo chạy được không cần người thao tác. Mọi mụ
 | 0.6a/0.6b (tham khảo, **không** thay máy công ty) | Máy dev chỉ có gói OCR `en-US` (vi-VN không hỗ trợ, đúng R-5). `OcrEngine` gọi được từ exe unpackaged; `spike_ocr` 9/10 nút tiếng Việt khớp sau bỏ dấu ("Huỷ" không đọc được; "Gửi" khớp nhờ "Gti" d=1 — ngưỡng lỏng với nhãn ngắn), 25 ms. | Thông tin |
 | 0.1–0.5, 0.11 | Spike đã viết, chạy khởi động/thoát sạch; cần người thao tác. | Chưa đo |
 
-**Hệ quả thiết kế (D-1, D-2 đã duyệt 2026-11-27):**
+### Cổng B — máy công ty (2026-12-01, exe thật `teach-m0\`, Win10 LTSC 2021 / 19044, DPI 144)
+
+| # | Kết quả | Trạng thái |
+|---|---|---|
+| 0.6a | `spike_ocr` từ exe **unpackaged**: `AvailableRecognizerLanguages = ["en-US","zh-Hans-CN"]`, `vi-VN` không hỗ trợ, engine `en-US` tạo được → OCR chạy được ở kiểu phân phối unpackaged. | Đạt (D-3: không cần sparse package cho MVP) |
+| 0.6b | 9/10 nhãn tiếng Việt (`ocr_ms=30`, DPI 150 %), chỉ trượt `Huỷ` (nhãn 3 ký tự). | Đạt (need ≥ 9/10) — OCR không chặn MVP |
+| 0.10 | Chưa đo: cần base URL + API key + tên model DeepSeek/GLM trong mạng công ty. | **Chưa đo** |
+
+**Kết luận**: cổng B phần OCR đã đóng; chỉ còn 0.10 (giao thức model) — vẫn chặn US4/M3, không chặn M1/M2.
+
+### Cổng A — máy công ty (2026-12-01, exe thật, đo lại)
+
+| # | Kết quả | Trạng thái |
+|---|---|---|
+| 0.9 | `CredWriteW` + `CRED_PERSIST_LOCAL_MACHINE` → `CredReadW Persist=2`, xoá sạch. Giống máy dev. | Đạt |
+| 0.7 | DPI 150 %: `xcap` hụt khung (1539 vs 1549 px DWM), GDI `BitBlt` đúng; cửa sổ chồng lên bị tô đen. Chốt GDI. | Đạt (150 %); 2 màn hình khác DPI chưa đo (1 màn hình) |
+| 0.8 | `spike_hotkeys --self-test 10`: hook 10/10, `WM_HOTKEY` 10/10; Esc/P/S `RegisterHotKey` rảnh. | Đạt phần hook/hotkey |
+| 0.13 | 4 ca × 5 lần không có lần gửi sau cờ dừng; tác dụng muộn ~6,9 s ở invoke/setvalue/sendinput — khớp máy dev → D-1 giữ SendInput mặc định. | Đạt |
+| 0.14 | `--mode force`: detect 358–360 ms, recover ~445 ms, `WM_HOTKEY` 3/3 trong lúc mất hook, 0 sự kiện bỏ. | Đạt (force); `RECORD_LAG_LIMIT_MS` vẫn n/a |
+| 0.1 | `spike_record` 120 s: cú bấm trên titlebar ứng dụng, thanh menu Notepad, thanh tác vụ, list item Edge — **12/12 `mouse_down` có `element.role` + `name`/`automation_id`**. Riêng nút taskbar Notepad có `automation_id` = đúng `{CLSID}\notepad.exe` (chứng minh target app = Notepad). | Đạt |
+| 0.2 | Unikey (Telex) bật: gõ `user` → hook thấy `u`,`w` rồi 0x08+`ư` (Unikey phát lại qua SendInput, `injected:true`, `vk=231`); tập tái dựng = `\b ư \b ơ _ ạ _ ẫ` = `Ươ ạ ẫ` đúng cho tới đó. **0.4 là kiểm chứng chính xác** vì field `typed` bị xáo trộn do `lag_ms`/UIA >100ms khi app đang busy. | Một phần — chữ khớp tới mẫu đã gõ; xác nhận chốt bằng 0.4 |
+| 0.3 | Ô mật khẩu thật (trang SSO Edge, `el-input__inner` / tên `密码`): mọi key `is_password:true`, **`typed:null` + `redacted:true`** — không lộ ký tự nào. Ô thường Notepad `is_password:false` ghi bình thường. Chưa thử hộp Win32/Electron. | Đạt phần trình duyệt |
+| 0.4 | `spike_input` gửi `Ươ ạ ẫ ỹ` (`KEYEVENTF_UNICODE`, `TEACH_MAGIC`), 8 vòng × 8 unit × down/up: **mỗi lần `teach_key=128` đúng = số INPUT đã gửi, `teach_mouse=0`**; chữ hiện trong ô **đúng ở Notepad, Word, Edge, iGoer** (báo cáo người đo). 10/10 lần không lẫn. | Đạt |
+| 0.5 | Phân loại đúng: mọi click/phím tay vào `user` (`user_mouse` 4–12, `user_key` 0–6 mỗi lần), `teach_key=128` không lẫn. **Đóng ca Unikey** (đo lại 2026-12-01 trên máy công ty, Telex bật): gõ `a`,`s` → Unikey phát lại 0x08 + `á`; log thấy `vk=65`/`vk=83` (user), rồi chuỗi inject `vk=8` (backspace) + `vk=231` (Unicode `á`) **không mang `TEACH_MAGIC`** → vào `user`, `user_but_injected=14`; `teach_key=128` vẫn đúng số INPUT đã gửi, **không lẫn**. Chứng minh: bộ gõ inject vẫn bị coi là người dùng (đúng R-2/FR-022), phân biệt dựa `dwExtraInfo` không dựa `LLMHF_INJECTED`. | Đạt |
+| 0.11 | `spike_session`, **cả `--simulate record` (120 s) và `--simulate run` (120 s)**: mỗi lượt **5/5 khoá + 5/5 mở khoá** bắt bằng `WM_WTSSESSION_CHANGE` (`WTS_SESSION_LOCK`/`UNLOCK`, session 1), lần khoá kế cuối nhận qua WTS trong 17–57 ms sau khi desktop bắt đầu lỗi. Đoạn 38,9–55,8 s (bản record) / 40,3–55,8 s (bản run): 5 cửa sổ `OpenInputDesktop` → `ERR(0x80070005)` xen `Default` **không kèm sự kiện WTS** — **người đo xác nhận đây là 5 hộp UAC bật bằng `Start-Process cmd -Verb RunAs`** → **WTS không bắt UAC, poll bắt trong 1 chu kỳ (250 ms)**. Poll **báo nhầm `Default` khi đang khoá** ở cả hai lượt (vd 2,77 s / 4,03 s; mỗi mốc khoá của lượt run có ≥2 lần, cách `LOCK` 386–1 890 ms) → không dùng poll làm nguồn chốt khoá/mở. **RDP: máy công ty không có đường nào mở RDP** → ca điều kiện ("nếu được phép RDP") không đo được, giữ giả định xử lý như khoá theo Edge Case spec. | Đạt (phần đo được); ca RDP không thực hiện được |
+
+**Hệ quả thiết kế (D-1, D-2 đã duyệt 2026-11-27, D-4 chốt 2026-12-01):**
 
 - **D-1 (đã chốt)**: `Gate` đúng thiết kế. Không phương án nào loại được tác dụng muộn khi app đích treo. Chốt: SendInput mặc định cho `click`/`type` (không chặn worker); `SetValue` chỉ kèm `TransactionTimeout = 5 s` qua `CUIAutomation8`; `Invoke` chỉ khi SendInput không áp dụng được (phần tử ngoài màn hình), ghi giới hạn vào README. Ngưỡng "tác dụng muộn > 1 s" của plan D-1 bị vượt ở mọi cách gửi khi app treo → cần sửa câu chữ plan/spec về `late_effect_possible` thay vì coi là trượt.
 - **D-2 (đã chốt, plan D-2)**: cửa sổ `RegisterHotKey` ở **luồng riêng**; khi đăng ký được, hook chỉ quan sát tổ hợp dừng khẩn cấp (không nuốt). Đo lại: `spike_hotkeys --self-test 10` → hook 10/10, `WM_HOTKEY` 10/10 (`--no-hotkey`: hook 10/10, nuốt 10/10); `spike_hookloss --mode force` → `WM_HOTKEY` đến từng lần trong lúc hook kẹt (~415 ms sau khi phát hiện, khi Windows bỏ qua hook quá hạn) thay vì dồn tới khi hook hết kẹt. Còn mở: chứng minh Windows thực sự gỡ hook và thời gian phát hiện ≤ 1 s (FR-053), kiểm Esc không lọt vào ứng dụng đích (0.8, người đo). Tổ hợp mặc định `Ctrl+Alt+Esc` giữ nguyên (không bị chiếm trên máy dev); kiểm lại trên máy công ty. Hệ quả: hai tiến trình lõi không cùng đăng ký được — tiến trình đến sau chỉ còn đường hook, cảnh báo như plan D-2.
 - **`RECORD_LAG_LIMIT_MS`**: chưa chốt — cần đo với recorder thật + UIA thật ở tốc độ thao tác người.
-
-### Máy công ty, lượt 0 (2026-11-28, đo thay thế **không có Rust**; **chưa đóng cổng B**)
-
-Máy công ty chưa có Rust và chưa nhận thư mục `teach-m0` (runbook Cách A), nên **không spike nào chạy được**. Các dòng
-dưới đây đo bằng API/công cụ có sẵn (PowerShell 5.1, unpackaged như `teach.exe`). Đây là đo thay thế, **không** dùng để
-đánh dấu T008/T012/T013b.
-
-**Môi trường**: Windows 10 Enterprise LTSC 2021 (21H2, 19044.5131); một màn hình 1280×720, DPI 144 (150 %); ngôn ngữ
-en-US + zh-Hans-CN (Microsoft Pinyin), **không có bộ gõ tiếng Việt**; Edge 136.0.3240.64; **không có Office**; proxy hệ
-thống tắt (không `ProxyServer`/`AutoConfigURL`); `github.com`, `static.rust-lang.org`, `index.crates.io` trả 200;
-`Get-WindowsCapability -Online` bị chặn quyền (DISM cần admin).
-
-| # | Kết quả | Trạng thái |
-|---|---|---|
-| 0.6a | `OcrEngine` tải được từ tiến trình unpackaged; `AvailableRecognizerLanguages` = `en-US`, `zh-Hans-CN`; `IsLanguageSupported(vi-VN) = False`; tạo được engine `en-US` và `TryCreateFromUserProfileLanguages`. Khớp R-5. Chưa đo từ exe thật và kiểu phân phối plan 002 (D-3). | Đạt gián tiếp — cần `spike_ocr` |
-| 0.6b | Engine en-US, bỏ dấu + Levenshtein như spike: **7/10** (trượt `Huỷ` không đọc được, `Đóng→D6ng` d=2, `Thanh toán` không đọc được), ~73 ms. Nhãn render bằng GDI+ `DrawString`, khác `spike_ocr` (ClearType, PerMonitorV2) — **không kết luận** từ số này. Điểm yếu trùng R-5: `Đ` bị đọc thành `D6`, nhãn ngắn. | Không kết luận — cần `spike_ocr` |
-| 0.9 | `CredWriteW` + `CRED_PERSIST_LOCAL_MACHINE`: ghi/đọc (`Persist = 2`)/xoá đúng, sau xoá `CredRead` lỗi 1168. Đường `secrets.rs` đã chọn chạy được trên máy công ty. | Đạt |
-| 0.8 (một phần) | `RegisterHotKey` `Ctrl+Alt+Esc`, `Ctrl+Alt+P`, `Ctrl+Alt+S` trên cửa sổ message-only đều đăng ký được → tổ hợp mặc định D-2 không bị chiếm. Chưa đo hook quan sát/nuốt và 20/20. | Đạt phần tổ hợp rảnh |
-| 0.14 (thông tin) | `LowLevelHooksTimeout` không có trong HKCU (mặc định, không bị GPO đặt). | Thông tin |
-| 0.1–0.5, 0.7, 0.10, 0.11, 0.13 | Cần exe (Cách A). 0.2/0.4 còn thiếu bộ gõ tiếng Việt; 0.4 thiếu Office/LibreOffice; 0.10 thiếu base URL/model/key DeepSeek + GLM. | Chặn |
-
-**Để mở chặn**: hỏi IT (exe tự build chưa ký, cài Rust, dùng API key để đo) → build Cách A, chép `teach-m0` sang → cài
-bộ gõ tiếng Việt và có Office/LibreOffice → chạy runbook §1–§3.
+- **D-4 (chốt 2026-12-01, plan D-4)**: trạng thái khoá lấy từ WTS (`LOCK` giữ tới `UNLOCK`; khởi động hỏi
+  `WTSQuerySessionInformationW`), **không** suy từ `OpenInputDesktop` vì poll báo nhầm `Default` khi đang khoá;
+  poll chỉ phát hiện màn hình bảo mật (UAC → `ERR(0x80070005)`), chu kỳ 5 s khi rảnh / 1 s khi ghi/chạy. RDP
+  `WTS_REMOTE_DISCONNECT` xử lý như khoá, **chưa đo** (máy công ty không mở RDP).
