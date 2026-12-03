@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use teach_core::platform::input::{Dispatch, Event, Gate, Op, Sender};
+use teach_core::platform::input::{Dispatch, Event, Gate, InputBlocked, Op, Sender};
 use teach_core::platform::ocr::OcrError;
 use teach_core::platform::uia::{Condition, ElementInfo, UiaError};
 use teach_core::platform::window::{self, FindResult, WindowInfo};
@@ -26,8 +26,9 @@ pub struct FakeElement {
 struct RecordingSender(Arc<Mutex<Vec<Event>>>);
 
 impl Sender for RecordingSender {
-    fn send(&self, events: &[Event]) {
+    fn send(&self, events: &[Event]) -> usize {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).extend_from_slice(events);
+        events.len()
     }
 }
 
@@ -232,7 +233,7 @@ impl Desktop for FakeDesktop {
         })
     }
 
-    fn send_input(&self, op: &Op) -> Dispatch {
+    fn send_input(&self, op: &Op) -> Dispatch<Result<(), InputBlocked>> {
         self.gate.dispatch(op)
     }
 
@@ -246,20 +247,32 @@ impl Desktop for FakeDesktop {
     }
 
     fn bring_to_foreground(&self, hwnd: isize) -> Result<(), String> {
-        let mut s = self.state();
-        s.foreground_requests.push(hwnd);
-        if s.windows.iter().any(|w| w.hwnd == hwnd) {
-            s.foreground = Some(hwnd);
-            Ok(())
-        } else {
-            Err("set_foreground_refused".into())
+        let activate = || {
+            let mut s = self.state();
+            s.foreground_requests.push(hwnd);
+            if s.windows.iter().any(|w| w.hwnd == hwnd) {
+                s.foreground = Some(hwnd);
+                Ok(())
+            } else {
+                Err("set_foreground_refused".to_string())
+            }
+        };
+        match self.gate.dispatch_effect(activate) {
+            Dispatch::Sent(result) => result,
+            Dispatch::NotSent => Err("stopped".into()),
         }
     }
 
     fn launch(&self, path: &str, args: &[String]) -> Result<u32, String> {
-        let mut s = self.state();
-        s.launches.push((path.into(), args.to_vec()));
-        Ok(s.launches.len() as u32)
+        let start = || {
+            let mut s = self.state();
+            s.launches.push((path.into(), args.to_vec()));
+            Ok(s.launches.len() as u32)
+        };
+        match self.gate.dispatch_effect(start) {
+            Dispatch::Sent(result) => result,
+            Dispatch::NotSent => Err("stopped".into()),
+        }
     }
 
     fn is_elevated(&self, hwnd: isize) -> bool {
@@ -272,7 +285,13 @@ impl Desktop for FakeDesktop {
         Ok((1, 1))
     }
 
-    fn ocr_around(&self, _point: (i32, i32), _radius: i32) -> Result<Vec<(String, Rect)>, OcrError> {
+    fn ocr_around(
+        &self,
+        _hwnd: isize,
+        _point: (i32, i32),
+        _radius: i32,
+        _masks: &[Rect],
+    ) -> Result<Vec<(String, Rect)>, OcrError> {
         self.state().ocr.clone()
     }
 

@@ -64,7 +64,7 @@ fn click_is_recorded_and_stopped_gate_sends_nothing() {
     let fake = scenario();
     let d: &dyn Desktop = &fake;
     let click = Op::Click { x: 20, y: 20, button: MouseButton::Left };
-    assert_eq!(d.send_input(&click), Dispatch::Sent(()));
+    assert_eq!(d.send_input(&click), Dispatch::Sent(Ok(())));
     assert!(fake.events().contains(&Event::MouseButton { button: MouseButton::Left, down: true }));
 
     let target = d.element_at(20, 20).unwrap();
@@ -89,13 +89,18 @@ fn lock_idle_ocr_foreground_and_capture() {
     fake.set_idle(Duration::from_secs(90));
     assert_eq!(d.idle(), Duration::from_secs(90));
 
-    assert_eq!(d.ocr_around((0, 0), 10), Ok(Vec::new()));
+    assert_eq!(d.ocr_around(1, (0, 0), 10, &[]), Ok(Vec::new()));
     fake.set_ocr(Err(OcrError::OcrTimeout));
-    assert_eq!(d.ocr_around((0, 0), 10), Err(OcrError::OcrTimeout));
+    assert_eq!(d.ocr_around(1, (0, 0), 10, &[]), Err(OcrError::OcrTimeout));
 
     assert!(d.bring_to_foreground(2).is_ok());
     assert_eq!(d.foreground().map(|w| w.hwnd), Some(2));
     assert!(d.bring_to_foreground(99).is_err());
+    d.gate().stop();
+    assert_eq!(d.bring_to_foreground(1), Err("stopped".into()));
+    assert_eq!(d.foreground().map(|w| w.hwnd), Some(2));
+    assert_eq!(d.launch("notepad.exe", &[]), Err("stopped".into()));
+    d.gate().reset();
 
     let out = std::env::temp_dir().join("teach_desktop_fake_capture.png");
     assert_eq!(d.capture(1, &[], &out), Ok((1, 1)));

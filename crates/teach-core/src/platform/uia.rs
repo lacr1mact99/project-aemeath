@@ -194,7 +194,7 @@ impl Uia {
 impl Element {
     pub fn info(&self) -> Result<ElementInfo, UiaError> {
         let el = &self.el;
-        let rect = call_or_default(|| {
+        let rect = call(&READ_POLICY, || {
             el.get_bounding_rectangle()
                 .map(|r| Some(Rect { left: r.get_left(), top: r.get_top(), right: r.get_right(), bottom: r.get_bottom() }))
         })?;
@@ -209,8 +209,8 @@ impl Element {
             })
         })?;
         Ok(ElementInfo {
-            name: call_or_default(|| el.get_name())?,
-            role: call_or_default(|| el.get_control_type().map(|c| format!("{c:?}")))?,
+            name: call(&READ_POLICY, || el.get_name())?,
+            role: call(&READ_POLICY, || el.get_control_type().map(|c| format!("{c:?}")))?,
             automation_id: call_or_default(|| el.get_automation_id())?,
             class_name: call_or_default(|| el.get_classname())?,
             path: self.path()?,
@@ -229,8 +229,10 @@ impl Element {
         let mut path = vec![role(&self.el)?];
         let mut current = self.el.clone();
         while path.len() < MAX_PATH_DEPTH {
-            let Ok(parent) = call(&READ_POLICY, || walker.get_parent(&current)) else {
-                break;
+            let parent = match call(&READ_POLICY, || walker.get_parent(&current)) {
+                Ok(parent) => parent,
+                Err(UiaError::TargetUnresponsive) => return Err(UiaError::TargetUnresponsive),
+                Err(UiaError::Failed(_)) => break,
             };
             if self.auto.compare_elements(&parent, &root).unwrap_or(true) {
                 break;
@@ -253,13 +255,13 @@ impl Element {
     }
 }
 
-/// Side effect for `Gate::dispatch`: nothing is sent until the returned closure runs. Retries once on a
-/// timeout because writing the same value twice is harmless.
+/// Side effect for `Gate::dispatch_effect`: nothing is sent until the returned closure runs. Not retried: a
+/// retry would start a new call after the Gate may have been stopped; the runner retries through the Gate.
 pub fn set_value_op(element: &Element, text: String) -> impl FnOnce() -> Result<(), UiaError> + Send + use<> {
     let el = MtaSend(element.el.clone());
     move || {
         let el = el;
-        call(&READ_POLICY, || el.0.get_pattern::<UIValuePattern>().and_then(|p| p.set_value(&text)))
+        call(&NO_RETRY_POLICY, || el.0.get_pattern::<UIValuePattern>().and_then(|p| p.set_value(&text)))
     }
 }
 

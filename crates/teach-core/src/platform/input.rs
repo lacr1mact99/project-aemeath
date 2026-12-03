@@ -55,13 +55,20 @@ pub enum Dispatch<R = ()> {
 
 /// Delivers input events to the desktop. Implemented by [`SystemSender`] and by fakes in tests.
 pub trait Sender: Send + Sync {
-    fn send(&self, events: &[Event]);
+    /// Returns how many events were actually injected (fewer when blocked, e.g. by UIPI or a secure desktop).
+    fn send(&self, events: &[Event]) -> usize;
+}
+
+/// `SendInput` injected only the first `sent` events of an op.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputBlocked {
+    pub sent: usize,
 }
 
 pub struct SystemSender;
 
 impl Sender for SystemSender {
-    fn send(&self, events: &[Event]) {
+    fn send(&self, events: &[Event]) -> usize {
         let desk = unsafe {
             VirtualDesk {
                 left: GetSystemMetrics(SM_XVIRTUALSCREEN),
@@ -71,7 +78,7 @@ impl Sender for SystemSender {
             }
         };
         let inputs: Vec<INPUT> = events.iter().map(|e| to_input(e, desk)).collect();
-        unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+        unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) as usize }
     }
 }
 
@@ -85,8 +92,10 @@ struct VirtualDesk {
 
 impl VirtualDesk {
     fn normalize(self, x: i32, y: i32) -> (i32, i32) {
-        let scale = |offset: i32, extent: i32| (offset as i64 * 65535 / (extent - 1).max(1) as i64) as i32;
-        (scale(x - self.left, self.width), scale(y - self.top, self.height))
+        let scale = |at: i32, origin: i32, extent: i32| {
+            ((at as i64 - origin as i64) * 65535 / (extent as i64 - 1).max(1)).clamp(0, 65535) as i32
+        };
+        (scale(x, self.left, self.width), scale(y, self.top, self.height))
     }
 }
 
@@ -169,6 +178,15 @@ struct State {
 }
 
 impl State {
+    fn take_held(&mut self) -> Vec<Event> {
+        let keys = std::mem::take(&mut self.held_keys);
+        let buttons = std::mem::take(&mut self.held_buttons);
+        keys.into_iter()
+            .map(|vk| Event::Key { vk, down: false })
+            .chain(buttons.into_iter().map(|button| Event::MouseButton { button, down: false }))
+            .collect()
+    }
+
     fn track(&mut self, events: &[Event]) {
         for event in events {
             match *event {
@@ -220,18 +238,27 @@ impl Gate {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Sends `op` unless the gate is stopped. Held keys and buttons are tracked from what is sent.
-    pub fn dispatch(&self, op: &Op) -> Dispatch {
+    /// Sends `op` unless the gate is stopped. Held keys and buttons are tracked from what was injected; a key
+    /// pressed by a send that overlapped [`Gate::stop`] is released right after it, so nothing stays held.
+    pub fn dispatch(&self, op: &Op) -> Dispatch<Result<(), InputBlocked>> {
         let events = events_for(op);
-        self.dispatch_with(|| self.sender.send(&events), &events)
+        let Dispatch::Sent(sent) = self.dispatch_effect(|| self.sender.send(&events).min(events.len())) else {
+            return Dispatch::NotSent;
+        };
+        let stranded = {
+            let mut state = self.state();
+            state.track(&events[..sent]);
+            if state.stopped { state.take_held() } else { Vec::new() }
+        };
+        if !stranded.is_empty() {
+            self.sender.send(&stranded);
+        }
+        Dispatch::Sent(if sent == events.len() { Ok(()) } else { Err(InputBlocked { sent }) })
     }
 
-    /// Runs a side-effecting call (UIA `Invoke`/`SetValue`) under the same stop rule as [`Gate::dispatch`].
+    /// Runs a side-effecting call (UIA `Invoke`/`SetValue`, window activation, launching an app) under the same
+    /// stop rule as [`Gate::dispatch`].
     pub fn dispatch_effect<R>(&self, effect: impl FnOnce() -> R) -> Dispatch<R> {
-        self.dispatch_with(effect, &[])
-    }
-
-    fn dispatch_with<R>(&self, perform: impl FnOnce() -> R, events: &[Event]) -> Dispatch<R> {
         let _in_flight = {
             let mut state = self.state();
             if state.stopped {
@@ -239,10 +266,9 @@ impl Gate {
             }
             state.sent += 1;
             state.in_flight += 1;
-            state.track(events);
             InFlight(self)
         };
-        Dispatch::Sent(perform())
+        Dispatch::Sent(effect())
     }
 
     /// Sets the stop flag; idempotent and callable from any thread. Returns whether a dispatch was in flight
@@ -280,15 +306,7 @@ impl Gate {
     /// Releases every held key and mouse button. Callable from any thread (the hook thread) and allowed
     /// after stop. Returns how many releases were sent.
     pub fn release_all_held(&self) -> usize {
-        let events: Vec<Event> = {
-            let mut state = self.state();
-            let keys = std::mem::take(&mut state.held_keys);
-            let buttons = std::mem::take(&mut state.held_buttons);
-            keys.into_iter()
-                .map(|vk| Event::Key { vk, down: false })
-                .chain(buttons.into_iter().map(|button| Event::MouseButton { button, down: false }))
-                .collect()
-        };
+        let events = self.state().take_held();
         if !events.is_empty() {
             self.sender.send(&events);
         }
@@ -325,8 +343,9 @@ mod tests {
     }
 
     impl Sender for FakeSender {
-        fn send(&self, events: &[Event]) {
+        fn send(&self, events: &[Event]) -> usize {
             self.sent.lock().unwrap().push(events.to_vec());
+            events.len()
         }
     }
 
@@ -338,7 +357,7 @@ mod tests {
     #[test]
     fn dispatch_before_stop_sends() {
         let (gate, fake) = gate_with_fake();
-        assert_eq!(gate.dispatch(&Op::KeyDown(0x41)), Dispatch::Sent(()));
+        assert_eq!(gate.dispatch(&Op::KeyDown(0x41)), Dispatch::Sent(Ok(())));
         assert_eq!(fake.events(), vec![Event::Key { vk: 0x41, down: true }]);
         assert_eq!(gate.sent_count(), 1);
     }
@@ -370,7 +389,7 @@ mod tests {
         assert!(gate.is_stopped());
         gate.reset();
         assert!(!gate.is_stopped());
-        assert_eq!(gate.dispatch(&Op::Scroll { delta: -120 }), Dispatch::Sent(()));
+        assert_eq!(gate.dispatch(&Op::Scroll { delta: -120 }), Dispatch::Sent(Ok(())));
         assert_eq!(fake.events(), vec![Event::Wheel { delta: -120 }]);
     }
 
@@ -428,7 +447,7 @@ mod tests {
             let (gate, fake) = gate_with_fake();
             let dispatcher = {
                 let gate = gate.clone();
-                std::thread::spawn(move || while gate.dispatch(&Op::KeyDown(0x41)) == Dispatch::Sent(()) {})
+                std::thread::spawn(move || while gate.dispatch(&Op::KeyDown(0x41)) == Dispatch::Sent(Ok(())) {})
             };
             while gate.sent_count() == 0 {
                 std::thread::yield_now();
@@ -437,30 +456,42 @@ mod tests {
             let begun_at_stop = gate.sent_count();
             dispatcher.join().unwrap();
             assert_eq!(gate.sent_count(), begun_at_stop);
-            assert_eq!(fake.batches() as u64, begun_at_stop);
+            let presses = fake.events().iter().filter(|e| matches!(e, Event::Key { down: true, .. })).count();
+            assert_eq!(presses as u64, begun_at_stop);
+            assert_eq!(gate.release_all_held(), 0);
         }
     }
 
     struct BlockingSender {
         entered: Mutex<mpsc::Sender<()>>,
         release: Mutex<mpsc::Receiver<()>>,
+        log: FakeSender,
     }
 
     impl Sender for BlockingSender {
-        fn send(&self, _events: &[Event]) {
-            self.entered.lock().unwrap().send(()).unwrap();
-            self.release.lock().unwrap().recv().unwrap();
+        fn send(&self, events: &[Event]) -> usize {
+            if self.log.batches() == 0 {
+                self.entered.lock().unwrap().send(()).unwrap();
+                self.release.lock().unwrap().recv().unwrap();
+            }
+            self.log.send(events)
         }
+    }
+
+    fn blocking_gate() -> (Arc<Gate>, Arc<BlockingSender>, mpsc::Receiver<()>, mpsc::Sender<()>) {
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let sender = Arc::new(BlockingSender {
+            entered: Mutex::new(entered_tx),
+            release: Mutex::new(release_rx),
+            log: FakeSender::default(),
+        });
+        (Arc::new(Gate::new(sender.clone())), sender, entered_rx, release_tx)
     }
 
     #[test]
     fn stop_during_in_flight_dispatch_flags_late_effect() {
-        let (entered_tx, entered_rx) = mpsc::channel();
-        let (release_tx, release_rx) = mpsc::channel();
-        let gate = Arc::new(Gate::new(Arc::new(BlockingSender {
-            entered: Mutex::new(entered_tx),
-            release: Mutex::new(release_rx),
-        })));
+        let (gate, _sender, entered_rx, release_tx) = blocking_gate();
         let worker = {
             let gate = gate.clone();
             std::thread::spawn(move || gate.dispatch(&Op::MouseDown(MouseButton::Left)))
@@ -470,7 +501,7 @@ mod tests {
         assert!(gate.late_effect_possible());
         assert!(gate.stop());
         release_tx.send(()).unwrap();
-        assert_eq!(worker.join().unwrap(), Dispatch::Sent(()));
+        assert_eq!(worker.join().unwrap(), Dispatch::Sent(Ok(())));
         assert_eq!(gate.dispatch(&Op::KeyDown(0x41)), Dispatch::NotSent);
     }
 
@@ -480,5 +511,49 @@ mod tests {
         gate.dispatch(&Op::KeyDown(0x41));
         assert!(!gate.stop());
         assert!(!gate.late_effect_possible());
+    }
+
+    #[test]
+    fn key_pressed_by_a_send_overlapping_stop_is_released() {
+        let (gate, sender, entered_rx, release_tx) = blocking_gate();
+        let worker = {
+            let gate = gate.clone();
+            std::thread::spawn(move || gate.dispatch(&Op::KeyDown(0x11)))
+        };
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        gate.stop();
+        assert_eq!(gate.release_all_held(), 0);
+        release_tx.send(()).unwrap();
+        worker.join().unwrap();
+        assert_eq!(
+            sender.log.events(),
+            vec![Event::Key { vk: 0x11, down: true }, Event::Key { vk: 0x11, down: false }]
+        );
+        assert_eq!(gate.release_all_held(), 0);
+    }
+
+    struct PartialSender(usize);
+
+    impl Sender for PartialSender {
+        fn send(&self, events: &[Event]) -> usize {
+            self.0.min(events.len())
+        }
+    }
+
+    #[test]
+    fn blocked_input_is_reported_and_only_injected_events_are_tracked() {
+        let gate = Gate::new(Arc::new(PartialSender(1)));
+        assert_eq!(gate.dispatch(&Op::Hotkey(vec![0x11, 0x43])), Dispatch::Sent(Err(InputBlocked { sent: 1 })));
+        assert_eq!(gate.release_all_held(), 1);
+        let none = Gate::new(Arc::new(PartialSender(0)));
+        assert_eq!(none.dispatch(&Op::KeyDown(0x41)), Dispatch::Sent(Err(InputBlocked { sent: 0 })));
+        assert_eq!(none.release_all_held(), 0);
+    }
+
+    #[test]
+    fn normalize_clamps_points_outside_the_desk() {
+        let desk = VirtualDesk { left: 0, top: 0, width: 1920, height: 1080 };
+        assert_eq!(desk.normalize(i32::MIN, i32::MAX), (0, 65535));
+        assert_eq!(desk.normalize(-5, 5000), (0, 65535));
     }
 }

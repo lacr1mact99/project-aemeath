@@ -1,4 +1,4 @@
-use std::sync::mpsc;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 use windows::Globalization::Language;
@@ -9,7 +9,7 @@ use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::core::HSTRING;
 
 use super::Rect;
-use super::capture::{grab_bgra, union};
+use super::capture::{masked, union};
 use crate::fold;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -63,17 +63,24 @@ fn engine() -> Result<OcrEngine, String> {
     OcrEngine::TryCreateFromLanguage(&lang).map_err(|_| format!("no OCR engine for {tag}"))
 }
 
-fn recognize(point: (i32, i32), radius: i32) -> Result<Vec<(String, Rect)>, String> {
+fn recognize(target: isize, point: (i32, i32), radius: i32, masks: &[Rect]) -> Result<Vec<(String, Rect)>, String> {
     let engine = engine()?;
     let max = OcrEngine::MaxImageDimension().unwrap_or(0) as i32;
     let radius = if max > 0 { radius.min(max / 2) } else { radius };
-    let region = Rect { left: point.0 - radius, top: point.1 - radius, right: point.0 + radius, bottom: point.1 + radius };
-    let pix = grab_bgra(&region)?;
-    let side = 2 * radius;
+    let square = Rect {
+        left: point.0.saturating_sub(radius),
+        top: point.1.saturating_sub(radius),
+        right: point.0.saturating_add(radius),
+        bottom: point.1.saturating_add(radius),
+    };
+    let (img, region) = masked(target, Some(square), masks)?;
+    let (width, height) = (img.width() as i32, img.height() as i32);
+    let mut pix = img.into_raw();
+    pix.as_chunks_mut::<4>().0.iter_mut().for_each(|px| px.swap(0, 2));
     let ocr = || -> windows::core::Result<Vec<(String, Rect)>> {
         let dw = DataWriter::new()?;
         dw.WriteBytes(&pix)?;
-        let bmp = SoftwareBitmap::Create(BitmapPixelFormat::Bgra8, side, side)?;
+        let bmp = SoftwareBitmap::Create(BitmapPixelFormat::Bgra8, width, height)?;
         bmp.CopyFromBuffer(&dw.DetachBuffer()?)?;
         let res = engine.RecognizeAsync(&bmp)?.join()?;
         let mut out = Vec::new();
@@ -99,22 +106,25 @@ fn recognize(point: (i32, i32), radius: i32) -> Result<Vec<(String, Rect)>, Stri
     ocr().map_err(|e| e.message())
 }
 
-/// OCR of the square region of half-size `radius` px around screen point `point`, returning
-/// every recognized word and line with its screen-coordinate rect. Language is vi-VN when
-/// installed, else en-US. Gives up after 5 s with `OcrError::OcrTimeout` (FR-004).
-pub fn ocr_around(point: (i32, i32), radius: i32) -> Result<Vec<(String, Rect)>, OcrError> {
+/// OCR of the square region of half-size `radius` px around screen point `point`, restricted to the
+/// windows of `target`'s process with other processes' windows and `masks` blacked out (same rules as
+/// `capture_window`). Returns every recognized word and line with its screen-coordinate rect. Language is
+/// vi-VN when installed, else en-US. Gives up after 5 s with `OcrError::OcrTimeout` (FR-004).
+pub fn ocr_around(target: isize, point: (i32, i32), radius: i32, masks: &[Rect]) -> Result<Vec<(String, Rect)>, OcrError> {
     if radius <= 0 {
         return Err(OcrError::Failed("radius must be positive".into()));
     }
     let (tx, rx) = mpsc::channel();
     // ponytail: WinRT calls cannot be cancelled; a timed-out worker thread is left to finish and its result dropped.
+    let masks = masks.to_vec();
     std::thread::spawn(move || {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        let _ = tx.send(recognize(point, radius));
+        let _ = tx.send(recognize(target, point, radius, &masks));
     });
     match rx.recv_timeout(TIMEOUT) {
         Ok(r) => r.map_err(OcrError::Failed),
-        Err(_) => Err(OcrError::OcrTimeout),
+        Err(RecvTimeoutError::Timeout) => Err(OcrError::OcrTimeout),
+        Err(RecvTimeoutError::Disconnected) => Err(OcrError::Failed("ocr worker panicked".into())),
     }
 }
 

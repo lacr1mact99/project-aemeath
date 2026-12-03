@@ -12,7 +12,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINF
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 use windows::core::PWSTR;
 
-use super::input::{Dispatch, Gate, Op};
+use super::input::{Dispatch, Gate, InputBlocked, Op};
 use super::ocr::{self, OcrError};
 use super::uia::{self, Condition, Element, ElementInfo, Uia, UiaError};
 use super::window::{self, FindResult, WindowInfo};
@@ -101,7 +101,7 @@ impl Desktop for SystemDesktop {
         }
     }
 
-    fn send_input(&self, op: &Op) -> Dispatch {
+    fn send_input(&self, op: &Op) -> Dispatch<Result<(), InputBlocked>> {
         self.gate.dispatch(op)
     }
 
@@ -119,11 +119,17 @@ impl Desktop for SystemDesktop {
         if let Dispatch::NotSent = self.gate.dispatch(&Op::MouseMove { x: cursor.x, y: cursor.y }) {
             return Err("stopped".into());
         }
-        window::bring_to_foreground(hwnd)
+        match self.gate.dispatch_effect(|| window::bring_to_foreground(hwnd)) {
+            Dispatch::Sent(result) => result,
+            Dispatch::NotSent => Err("stopped".into()),
+        }
     }
 
     fn launch(&self, path: &str, args: &[String]) -> Result<u32, String> {
-        window::launch(path, args)
+        match self.gate.dispatch_effect(|| window::launch(path, args)) {
+            Dispatch::Sent(result) => result,
+            Dispatch::NotSent => Err("stopped".into()),
+        }
     }
 
     fn is_elevated(&self, hwnd: isize) -> bool {
@@ -134,8 +140,14 @@ impl Desktop for SystemDesktop {
         capture::capture_window(hwnd, masks, out)
     }
 
-    fn ocr_around(&self, point: (i32, i32), radius: i32) -> Result<Vec<(String, Rect)>, OcrError> {
-        ocr::ocr_around(point, radius)
+    fn ocr_around(
+        &self,
+        hwnd: isize,
+        point: (i32, i32),
+        radius: i32,
+        masks: &[Rect],
+    ) -> Result<Vec<(String, Rect)>, OcrError> {
+        ocr::ocr_around(hwnd, point, radius, masks)
     }
 
     fn is_locked(&self) -> bool {

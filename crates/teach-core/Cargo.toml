@@ -44,7 +44,6 @@ windows = { version = "0.62", features = [
     "Foundation",
     "Foundation_Collections",
 ] }
-xcap = "0.9"
 image = { version = "0.25", default-features = false, features = ["png"] }
 ureq = { version = "3", features = ["platform-verifier"] }
 rustls-platform-verifier = "0.7"
@@ -56,5 +55,6 @@ chrono = "0.4"
 
 
 [dev-dependencies]
-# chỉ spike_secret (M0 0.9) dùng để đo; lõi gọi CredWriteW trực tiếp (secrets.rs)
+# chỉ spike dùng để đo: spike_secret (M0 0.9, lõi gọi CredWriteW trực tiếp), spike_capture (M0 0.7, lõi chụp bằng GDI)
 keyring = "4"
+xcap = "0.9"

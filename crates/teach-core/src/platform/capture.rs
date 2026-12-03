@@ -95,8 +95,11 @@ fn info(h: HWND) -> Option<Win> {
         let mut cloaked = 0u32;
         let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, 4);
         let mut r = RECT::default();
-        DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as *mut _, size_of::<RECT>() as u32)
-            .ok()?;
+        let framed =
+            DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as *mut _, size_of::<RECT>() as u32);
+        if framed.is_err() {
+            GetWindowRect(h, &mut r).ok()?;
+        }
         if cloaked != 0 || r.right <= r.left || r.bottom <= r.top {
             return None;
         }
@@ -133,11 +136,18 @@ fn occluders(regions: &[Win], pid: u32) -> Vec<Rect> {
     out
 }
 
-pub(super) fn grab_bgra(r: &Rect) -> Result<Vec<u8>, String> {
-    let (w, h) = ((r.right - r.left) as u32, (r.bottom - r.top) as u32);
-    if w == 0 || h == 0 {
-        return Err("empty capture rect".into());
+const MAX_GRAB_EDGE: i64 = 32_767;
+
+fn grab_dims(r: &Rect) -> Result<(u32, u32), String> {
+    let (w, h) = (r.right as i64 - r.left as i64, r.bottom as i64 - r.top as i64);
+    if w <= 0 || h <= 0 || w > MAX_GRAB_EDGE || h > MAX_GRAB_EDGE {
+        return Err(format!("capture rect out of range: {w}x{h}"));
     }
+    Ok((w as u32, h as u32))
+}
+
+fn grab_bgra(r: &Rect) -> Result<Vec<u8>, String> {
+    let (w, h) = grab_dims(r)?;
     unsafe {
         let screen = GetDC(None);
         let mem = CreateCompatibleDC(Some(screen));
@@ -156,7 +166,7 @@ pub(super) fn grab_bgra(r: &Rect) -> Result<Vec<u8>, String> {
             },
             ..Default::default()
         };
-        let mut buf = vec![0u8; (w * h * 4) as usize];
+        let mut buf = vec![0u8; w as usize * h as usize * 4];
         let lines = GetDIBits(mem, bmp, 0, h, Some(buf.as_mut_ptr() as *mut _), &mut bi, DIB_RGB_COLORS);
         SelectObject(mem, old);
         let _ = DeleteObject(bmp.into());
@@ -171,12 +181,10 @@ pub(super) fn grab_bgra(r: &Rect) -> Result<Vec<u8>, String> {
     }
 }
 
-/// Captures the target window plus the other visible windows of its process (screen coordinates,
-/// physical px), blacks out everything outside those windows, areas covered by windows of other
-/// processes, and every rect in `masks` (screen coordinates). Writes a PNG to `out` right away,
-/// downscaled so the long edge is at most 1920 px. Never captures outside the process windows'
-/// bounding box. Returns the PNG dimensions.
-pub fn capture_window(target: isize, masks: &[Rect], out: &Path) -> Result<(u32, u32), String> {
+/// Pixels of `area` (screen coordinates; the bounding box of the target's process windows when `None`)
+/// with everything outside those windows, areas covered by windows of other processes, and every rect in
+/// `masks` painted black. Returns the image and its screen origin.
+pub(super) fn masked(target: isize, area: Option<Rect>, masks: &[Rect]) -> Result<(RgbaImage, Rect), String> {
     let hwnd = HWND(target as *mut _);
     let pid = pid_of(hwnd);
     let regions = windows_of(pid);
@@ -185,12 +193,26 @@ pub fn capture_window(target: isize, masks: &[Rect], out: &Path) -> Result<(u32,
     }
     let rects: Vec<Rect> = regions.iter().map(|w| w.rect).collect();
     let bbox = union(&rects).ok_or("no window rect")?;
-    let mut rgba = grab_bgra(&bbox)?;
+    let area = match area {
+        Some(a) => intersect(&a, &bbox).ok_or("area outside target windows")?,
+        None => bbox,
+    };
+    let mut rgba = grab_bgra(&area)?;
     rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|px| px.swap(0, 2));
-    let (w, h) = ((bbox.right - bbox.left) as u32, (bbox.bottom - bbox.top) as u32);
+    let (w, h) = grab_dims(&area)?;
     let raw = RgbaImage::from_raw(w, h, rgba).ok_or("bad buffer")?;
     let hidden: Vec<Rect> = occluders(&regions, pid).into_iter().chain(masks.iter().copied()).collect();
-    let img = compose(&raw, (bbox.left, bbox.top), &rects, &hidden);
+    Ok((compose(&raw, (area.left, area.top), &rects, &hidden), area))
+}
+
+/// Captures the target window plus the other visible windows of its process (screen coordinates,
+/// physical px), blacks out everything outside those windows, areas covered by windows of other
+/// processes, and every rect in `masks` (screen coordinates). Writes a PNG to `out` right away,
+/// downscaled so the long edge is at most 1920 px. Never captures outside the process windows'
+/// bounding box. Returns the PNG dimensions.
+pub fn capture_window(target: isize, masks: &[Rect], out: &Path) -> Result<(u32, u32), String> {
+    let (img, _) = masked(target, None, masks)?;
+    let (w, h) = img.dimensions();
     let (tw, th) = scaled_dims(w, h);
     let img = if (tw, th) == (w, h) { img } else { image::imageops::resize(&img, tw, th, FilterType::Triangle) };
     img.save(out).map_err(|e| format!("save PNG: {e}"))?;
@@ -224,6 +246,14 @@ mod tests {
         assert_eq!(scaled_dims(3840, 2160), (1920, 1080));
         assert_eq!(scaled_dims(1000, 3840), (500, 1920));
         assert_eq!(scaled_dims(1, 100_000), (1, 1920));
+    }
+
+    #[test]
+    fn grab_dims_rejects_empty_inverted_and_huge() {
+        assert_eq!(grab_dims(&r(0, 0, 10, 20)), Ok((10, 20)));
+        assert!(grab_dims(&r(0, 0, 0, 20)).is_err());
+        assert!(grab_dims(&r(10, 0, 0, 20)).is_err());
+        assert!(grab_dims(&r(i32::MIN, 0, i32::MAX, 20)).is_err());
     }
 
     #[test]

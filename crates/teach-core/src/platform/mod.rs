@@ -12,7 +12,7 @@ use std::time::Duration;
 
 pub use system::SystemDesktop;
 
-use input::{Dispatch, Gate, Op};
+use input::{Dispatch, Gate, InputBlocked, Op};
 use ocr::OcrError;
 use uia::{Condition, ElementInfo, UiaError};
 use window::{FindResult, WindowInfo};
@@ -27,7 +27,7 @@ pub struct Rect {
 
 impl Rect {
     pub fn from_xywh([x, y, w, h]: [i32; 4]) -> Rect {
-        Rect { left: x, top: y, right: x + w, bottom: y + h }
+        Rect { left: x, top: y, right: x.saturating_add(w), bottom: y.saturating_add(h) }
     }
 
     /// `[x, y, w, h]`, the form stored in traces and skills.
@@ -69,7 +69,7 @@ pub trait Desktop {
     fn set_value(&self, element: &ElementRef, text: String) -> Dispatch<Result<(), UiaError>>;
     fn invoke(&self, element: &ElementRef) -> Dispatch<Result<(), UiaError>>;
 
-    fn send_input(&self, op: &Op) -> Dispatch;
+    fn send_input(&self, op: &Op) -> Dispatch<Result<(), InputBlocked>>;
 
     fn find_window(&self, process: &str, title_contains: Option<&str>) -> FindResult;
     fn foreground(&self) -> Option<WindowInfo>;
@@ -78,7 +78,8 @@ pub trait Desktop {
     fn is_elevated(&self, hwnd: isize) -> bool;
 
     fn capture(&self, hwnd: isize, masks: &[Rect], out: &Path) -> Result<(u32, u32), String>;
-    fn ocr_around(&self, point: (i32, i32), radius: i32) -> Result<Vec<(String, Rect)>, OcrError>;
+    fn ocr_around(&self, hwnd: isize, point: (i32, i32), radius: i32, masks: &[Rect])
+        -> Result<Vec<(String, Rect)>, OcrError>;
 
     fn is_locked(&self) -> bool;
     fn idle(&self) -> Duration;

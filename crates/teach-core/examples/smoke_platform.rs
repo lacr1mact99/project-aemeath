@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
-use teach_core::platform::input::{Dispatch, Gate, MouseButton, Op};
+use teach_core::platform::input::{Dispatch, Gate, InputBlocked, MouseButton, Op};
 use teach_core::platform::uia::Condition;
 use teach_core::platform::window::{FindResult, WindowInfo};
 use teach_core::platform::{Desktop, ElementRef, Rect, SystemDesktop};
@@ -69,7 +69,7 @@ impl Smoke<'_> {
         std::process::exit(code)
     }
 
-    fn send(&mut self, op: Op) -> Dispatch {
+    fn send(&mut self, op: Op) -> Dispatch<Result<(), InputBlocked>> {
         let fg = self.desktop.foreground().map(|w| w.hwnd);
         if fg != Some(self.target) {
             println!("ABORT foreground is not bench_target, nothing sent");
@@ -126,7 +126,7 @@ fn main() {
         (&cap, &out),
     );
 
-    let words = desktop.ocr_around((sx, sy), 60);
+    let words = desktop.ocr_around(win.hwnd, (sx, sy), 60, &[]);
     let hit = words.as_ref().ok().and_then(|w| teach_core::platform::ocr::find_label(w, "Lưu").cloned());
     let near = hit.as_ref().is_some_and(|(_, r)| save_info.rect.unwrap().contains(center(*r).0, center(*r).1));
     s.check("ocr finds 'Lưu' inside save button", near, (&hit, words.map(|w| w.len())));
