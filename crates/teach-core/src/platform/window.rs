@@ -13,6 +13,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, PWSTR};
 
+use super::Rect;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowInfo {
     pub hwnd: isize,
@@ -21,8 +23,8 @@ pub struct WindowInfo {
     pub process: String,
     pub process_path: String,
     pub title: String,
-    /// `[x, y, w, h]` in physical pixels, as in `trace::WindowInfo`.
-    pub rect: [i32; 4],
+    /// Physical pixels; convert with [`Rect::to_xywh`] for the `[x, y, w, h]` of `trace::WindowInfo`.
+    pub rect: Rect,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,7 +127,7 @@ fn info(h: HWND) -> Option<WindowInfo> {
             process,
             process_path,
             title: String::from_utf16_lossy(&t[..n]),
-            rect: [r.left, r.top, r.right - r.left, r.bottom - r.top],
+            rect: Rect { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
         })
     }
 }
@@ -153,7 +155,7 @@ mod tests {
             process: process.into(),
             process_path: format!(r"C:\x\{process}"),
             title: title.into(),
-            rect: [0, 0, 10, 10],
+            rect: Rect { left: 0, top: 0, right: 10, bottom: 10 },
         }
     }
 

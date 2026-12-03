@@ -18,6 +18,8 @@ use windows::Win32::UI::Accessibility::{CUIAutomation8, IUIAutomation, IUIAutoma
 use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 use windows::core::Interface;
 
+use super::Rect;
+
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 pub const RETRY_DELAY: Duration = Duration::from_secs(2);
 const MAX_PATH_DEPTH: usize = 64;
@@ -99,8 +101,8 @@ pub struct ElementInfo {
     pub automation_id: String,
     pub class_name: String,
     pub path: Vec<String>,
-    /// `[x, y, w, h]` in physical pixels, as in `trace::ElementInfo`.
-    pub rect: Option<[i32; 4]>,
+    /// Physical pixels; convert with [`Rect::to_xywh`] for the `[x, y, w, h]` of `trace::ElementInfo`.
+    pub rect: Option<Rect>,
     pub enabled: bool,
     pub focused: bool,
     pub selected: bool,
@@ -194,7 +196,7 @@ impl Element {
         let el = &self.el;
         let rect = call_or_default(|| {
             el.get_bounding_rectangle()
-                .map(|r| Some([r.get_left(), r.get_top(), r.get_width(), r.get_height()]))
+                .map(|r| Some(Rect { left: r.get_left(), top: r.get_top(), right: r.get_right(), bottom: r.get_bottom() }))
         })?;
         let selected = call_or_default(|| {
             el.get_pattern::<UISelectionItemPattern>().and_then(|p| p.is_selected())
