@@ -195,11 +195,13 @@ fn fingerprint_stable_for_non_exec_changes() {
     assert_eq!(s.exec_fingerprint(), fp, "Hoàn tác tự vá");
 }
 
+type SkillEdit = Box<dyn Fn(&mut Skill)>;
+
 #[test]
 fn fingerprint_changes_for_exec_changes() {
     let base = example();
     let fp = base.exec_fingerprint();
-    let changes: Vec<(&str, Box<dyn Fn(&mut Skill)>)> = vec![
+    let changes: Vec<(&str, SkillEdit)> = vec![
         ("text", Box::new(|s| s.steps[2].text = Some("x".into()))),
         ("expect", Box::new(|s| s.steps[1].expect.clear())),
         ("approval", Box::new(|s| s.steps[1].approval = true)),
@@ -259,8 +261,9 @@ fn mark_parameter_replaces_range_and_adds_input() {
 fn mark_parameter_reuses_existing_input_name() {
     let mut s = mark_skill();
     s.mark_parameter(7, 0, 3, input("tuan")).unwrap();
-    s.mark_parameter(7, 0, 3, Input { name: "tuan".into(), description: String::new(), example: String::new() })
+    s.mark_parameter(7, 9, 12, Input { name: "tuan".into(), description: String::new(), example: String::new() })
         .unwrap();
+    assert_eq!(text_of(&s, 7), Some("{{tuan}} {{tuan}} 2026-W48.pdf"));
     assert_eq!(s.inputs.len(), 1);
     assert_eq!(s.inputs[0].description, "tuần");
 }
@@ -292,5 +295,6 @@ fn mark_parameter_rejects_range_that_breaks_a_placeholder() {
     let before = s.clone();
     assert_eq!(text_of(&s, 7), Some("{{a}} cáo 2026-W48.pdf"));
     assert_eq!(s.mark_parameter(7, 1, 3, input("b")), Err(MarkError::BadPlaceholder));
+    assert_eq!(s.mark_parameter(7, 0, 9, input("b")), Err(MarkError::BadPlaceholder));
     assert_eq!(s, before);
 }

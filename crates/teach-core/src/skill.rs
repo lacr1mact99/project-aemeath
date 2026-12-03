@@ -245,22 +245,25 @@ pub enum Placeholder<'a> {
 }
 
 /// Tách mọi `{{...}}`. `Err` khi có `{{` không đóng hoặc nội dung sai cú pháp (quy tắc 4, 6).
-pub fn placeholders(s: &str) -> Result<Vec<Placeholder<'_>>, ()> {
+#[derive(Debug, PartialEq, Eq)]
+pub struct MalformedPlaceholder;
+
+pub fn placeholders(s: &str) -> Result<Vec<Placeholder<'_>>, MalformedPlaceholder> {
     let mut out = Vec::new();
     let mut rest = s;
     while let Some(i) = rest.find("{{") {
         let after = &rest[i + 2..];
-        let j = after.find("}}").ok_or(())?;
+        let j = after.find("}}").ok_or(MalformedPlaceholder)?;
         let inner = &after[..j];
         if let Some(k) = inner.strip_prefix("secret:") {
             if !valid_secret_key(k) {
-                return Err(());
+                return Err(MalformedPlaceholder);
             }
             out.push(Placeholder::Secret(k));
         } else if valid_input_name(inner) {
             out.push(Placeholder::Input(inner));
         } else {
-            return Err(());
+            return Err(MalformedPlaceholder);
         }
         rest = &after[j + 2..];
     }
@@ -471,11 +474,10 @@ impl Skill {
                     if sel.at.is_some() && form != Some(SelectorForm::Xy) {
                         err(format!("{sp}.at"), "not_allowed");
                     }
-                    if let Some([fx, fy]) = sel.xy_in_window {
-                        if !(0.0..=1.0).contains(&fx) || !(0.0..=1.0).contains(&fy) {
+                    if let Some([fx, fy]) = sel.xy_in_window
+                        && (!(0.0..=1.0).contains(&fx) || !(0.0..=1.0).contains(&fy)) {
                             err(format!("{sp}.xy_in_window"), "out_of_range");
                         }
-                    }
                     match &sel.patch {
                         Some(pa) => {
                             seen_patch = true;
@@ -510,14 +512,13 @@ impl Skill {
             // Quy tắc 4, 6: giữ chỗ trong `text`.
             if let Some(text) = &s.text {
                 match placeholders(text) {
-                    Err(()) => err(format!("{p}.text"), "bad_placeholder"),
+                    Err(MalformedPlaceholder) => err(format!("{p}.text"), "bad_placeholder"),
                     Ok(list) => {
                         for ph in list {
-                            if let Placeholder::Input(n) = ph {
-                                if !input_names.contains(n) {
+                            if let Placeholder::Input(n) = ph
+                                && !input_names.contains(n) {
                                     err(format!("{p}.text"), "unknown_input");
                                 }
-                            }
                         }
                     }
                 }
@@ -526,14 +527,13 @@ impl Skill {
             let conds = s.expect.iter().enumerate().map(|(i, c)| (format!("{p}.expect[{i}]"), c));
             let conds = conds.chain(s.skip_if.iter().map(|c| (format!("{p}.skip_if"), c)));
             for (cp, c) in conds {
-                if let Some(sel) = c.selector() {
-                    if sel.xy_in_window.is_some() || sel.form().is_none() || sel.patch.is_some() || sel.at.is_some() {
+                if let Some(sel) = c.selector()
+                    && (sel.xy_in_window.is_some() || sel.form().is_none() || sel.patch.is_some() || sel.at.is_some()) {
                         err(cp.clone(), "selector_form");
                     }
-                }
                 for st in c.strings() {
                     match placeholders(st) {
-                        Err(()) => err(cp.clone(), "bad_placeholder"),
+                        Err(MalformedPlaceholder) => err(cp.clone(), "bad_placeholder"),
                         Ok(list) => {
                             for ph in list {
                                 match ph {
@@ -559,11 +559,10 @@ impl Skill {
             .iter()
             .map(|s| {
                 let mut w = Vec::new();
-                if let Some(t) = &s.target {
-                    if !t.is_empty() && t.iter().all(|x| x.xy_in_window.is_some()) {
+                if let Some(t) = &s.target
+                    && !t.is_empty() && t.iter().all(|x| x.xy_in_window.is_some()) {
                         w.push("coordinates_only");
                     }
-                }
                 if s.action == Action::Type && s.text.as_deref().is_some_and(str::is_empty) {
                     w.push("text_not_recorded");
                 }
@@ -602,7 +601,7 @@ impl Skill {
             return Err(MarkError::InvalidRange);
         }
         let replaced = format!("{}{{{{{}}}}}{}", &text[..from], input.name, &text[to..]);
-        if placeholders(&replaced).is_err() {
+        if text[from..to].contains("{{") || placeholders(&replaced).is_err() {
             return Err(MarkError::BadPlaceholder);
         }
         let exists = self.inputs.iter().any(|i| i.name == input.name);

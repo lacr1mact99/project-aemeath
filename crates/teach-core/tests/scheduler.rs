@@ -536,7 +536,7 @@ fn restart_after_run_started_does_not_ask_again_and_unsettled_ask_is_reasked() {
     let mut b = World::restored(vn(), vec![sched("s1", "a", DAILY_8)], due() + min(2), &hist);
     assert!(b.run_until(due() + min(30), 15).is_empty());
 
-    let mut c = World::restored(vn(), vec![sched("s1", "a", DAILY_8)], due() + min(2), &hist[..1]);
+    let c = World::restored(vn(), vec![sched("s1", "a", DAILY_8)], due() + min(2), &hist[..1]);
     assert_eq!(asks(&c.log).len(), 1);
     assert_eq!(asks(&c.log)[0].1, due_key("s1", due()));
 }
