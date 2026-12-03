@@ -115,6 +115,12 @@ pub enum Msg {
     TypeInto { name: String },
     /// `Nhấn K` / `Press K`
     Press { keys: String },
+    /// `Bấm tại vị trí X%, Y% của cửa sổ` / `Click at X%, Y% of the window`
+    ClickAt { x_pct: u32, y_pct: u32 },
+    /// `Cuộn trong "X"` / `Scroll in "X"`
+    Scroll { name: String },
+    /// `Mở X` / `Open X`
+    Launch { app: String },
     Pause(Pause),
     Error(ErrorCode),
 }
@@ -142,6 +148,27 @@ pub fn text(lang: Lang, msg: &Msg) -> String {
                 format!("Nhấn {keys}")
             } else {
                 format!("Press {keys}")
+            }
+        }
+        Msg::ClickAt { x_pct, y_pct } => {
+            if vi {
+                format!("Bấm tại vị trí {x_pct}%, {y_pct}% của cửa sổ")
+            } else {
+                format!("Click at {x_pct}%, {y_pct}% of the window")
+            }
+        }
+        Msg::Scroll { name } => {
+            if vi {
+                format!("Cuộn trong \"{name}\"")
+            } else {
+                format!("Scroll in \"{name}\"")
+            }
+        }
+        Msg::Launch { app } => {
+            if vi {
+                format!("Mở {app}")
+            } else {
+                format!("Open {app}")
             }
         }
         Msg::Pause(p) => match p {
@@ -199,6 +226,9 @@ mod tests {
             Msg::Click { name: "OK".into(), role: "Button".into() },
             Msg::TypeInto { name: "Tên".into() },
             Msg::Press { keys: "Ctrl+S".into() },
+            Msg::ClickAt { x_pct: 50, y_pct: 25 },
+            Msg::Scroll { name: "Danh sách".into() },
+            Msg::Launch { app: "notepad.exe".into() },
         ];
         v.extend(Pause::ALL.map(Msg::Pause));
         v.extend(ErrorCode::ALL.map(Msg::Error));
