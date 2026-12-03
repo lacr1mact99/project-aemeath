@@ -183,6 +183,12 @@ Chỉ các phép đo chạy được không cần người thao tác. Mọi mụ
 
 **Kết luận**: cổng B phần OCR đã đóng; chỉ còn 0.10 (giao thức model) — vẫn chặn US4/M3, không chặn M1/M2.
 
+**Rủi ro OCR với chữ nhỏ (máy dev, 2026-12-03, `smoke_platform` trên `bench_target`)**: 0.6b đo nút Segoe UI 12pt ở
+DPI 150 % (chữ ~24 px). Với font hộp thoại mặc định 8pt ở DPI 100 % (chữ ~11 px), `ocr_around` đọc được ô Edit và
+nhãn tĩnh nhưng **không đọc được nhãn nút 3–4 ký tự** ("Lưu", "Gửi"), kể cả khi phóng ảnh ×2/×3 trước OCR. Không đổi
+quyết định (OCR chỉ là đường dự phòng FR-004, rơi về `xy_in_window`), nhưng tỉ lệ 9/10 của 0.6b **không áp dụng** cho
+ứng dụng font 8–9pt ở 100 %. Đo lại trên máy công ty bằng `smoke_platform` và một ứng dụng thật font 9pt trước M2.
+
 ### Cổng A — máy công ty (2026-12-01, exe thật, đo lại)
 
 | # | Kết quả | Trạng thái |
