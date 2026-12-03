@@ -89,14 +89,24 @@ thể kẹt; quyết định dừng vì vậy không được nằm trên worker
   sau bao lâu, `TransactionTimeout` có cắt được lời gọi có tác dụng phụ không. **Quyết định dự phòng**: nếu tác dụng
   muộn > 1 s sau khi dừng xảy ra ở (b)/(c), mặc định đổi sang SendInput cho `click`/`type` và chỉ dùng
   `Invoke`/`SetValue` khi SendInput không áp dụng được (phần tử ngoài màn hình), ghi giới hạn vào README.
+- **Đã chốt sau M0 (2026-11-27, research.md §Kết quả M0 0.13)**: `Gate` 20/20 không gửi sau cờ dừng; mọi cách gửi
+  (`Invoke`, `SetValue`, SendInput) đều có tác dụng muộn ~6,9 s khi app đích treo. Mặc định **SendInput** cho
+  `click`/`type` (không chặn worker); `SetValue` chỉ kèm `TransactionTimeout = 5 s` qua `CUIAutomation8` (timeout
+  huỷ được lời gọi, không còn tác dụng muộn); `Invoke` chỉ khi SendInput không áp dụng được (phần tử ngoài màn hình).
+  Mốc 1 s của SC-003 là "không lần gửi **mới** nào"; tác dụng muộn của lời gọi/input đã gửi trước lúc dừng không
+  thu hồi được — lõi ghi `late_effect_possible` và README nêu giới hạn này.
 
 **D-2. Hook bị gỡ và gán dữ liệu ghi cho đúng hành động** (FR-053, FR-003). Windows gỡ hook LL quá
 `LowLevelHooksTimeout` mà không báo; heuristic "thời điểm input lệch" hay cài lại định kỳ chưa chứng minh được
 1 s. Thiết kế:
 
 - **Dừng khẩn cấp có hai đường độc lập**: hook LL **và** `RegisterHotKey` (WM_HOTKEY, không bị gỡ theo
-  `LowLevelHooksTimeout`) trên cùng cửa sổ message-only. `RegisterHotKey` thất bại (tổ hợp bị app khác giữ) → cảnh
-  báo khi khởi động, vẫn dùng hook.
+  `LowLevelHooksTimeout`) trên cửa sổ message-only ở **luồng riêng**, không chung luồng hook (M0: chung luồng thì
+  `WM_HOTKEY` kẹt theo hook). Hook LL chạy trước `RegisterHotKey`, nên khi `RegisterHotKey` thành công hook **không
+  nuốt** tổ hợp dừng khẩn cấp mà chỉ quan sát (hệ thống tự giữ phím tắt đã đăng ký khỏi ứng dụng đích); cả hai đường
+  gọi `Gate::stop()` (idempotent). `RegisterHotKey` thất bại (tổ hợp bị tiến trình khác giữ, kể cả tiến trình lõi thứ
+  hai) → cảnh báo khi khởi động, hook nuốt tổ hợp như các phím tắt khác. Đã đo (`spike_hotkeys --self-test 10`):
+  hook 10/10 + `WM_HOTKEY` 10/10 khi đăng ký được; hook 10/10 khi không đăng ký.
 - Giám sát hook: cài lại hook mỗi 1 s khi đang ghi/chạy (rẻ, không cần đoán đã mất hay chưa) **và** đối chiếu
   `GetLastInputInfo` với sự kiện cuối từ hook; lệch > 1 s khi đang chạy → coi là đã mất trong khoảng đó → tạm dừng
   run (prompt `user_input`, vì không biết người dùng có chạm không); không cài lại được → `input_guard_lost`.
@@ -115,6 +125,27 @@ phân phối (exe unpackaged, và kiểu phân phối plan 002 dự kiến); (2)
 Cổng (1) trượt → chọn trước khi xây phần dựa vào OCR: (a) sparse package cấp identity cho exe, (b) Tesseract
 `vie` (thêm dep C, Nguyên tắc VII), hoặc (c) bỏ `ocr_text` khỏi MVP — app không UIA chỉ còn `xy_in_window`
 (FR-008). Recorder/runner không phụ thuộc OCR cho tới khi cổng (1) đạt.
+
+**D-4. Khoá phiên do WTS quyết, poll chỉ để thấy màn hình bảo mật** (FR-001, FR-022, FR-043). `spike_session` trên
+máy công ty (2026-12-01, cả `--simulate record` lẫn `run`) cho:
+
+- **WTS bắt khoá/mở khoá 5/5 + 5/5** (`WTS_SESSION_LOCK`/`UNLOCK`), nhưng **không phát sự kiện nào cho UAC**.
+- **`OpenInputDesktop` là đường duy nhất thấy UAC**: trả `ERR(0x80070005)` trong suốt thời gian hộp UAC hiện (5/5
+  lần, không kèm sự kiện WTS) — poll 250 ms bắt trong một chu kỳ.
+- **Poll báo nhầm `Default` khi phiên đang khoá** (2 lần trong lượt `record`, ≥2 lần ở mỗi mốc khoá trong lượt
+  `run`, cách sự kiện `LOCK` vài trăm ms). ⇒ `OpenInputDesktop` **không** dùng được để kết luận "chưa khoá".
+
+Vì vậy:
+
+- **Trạng thái khoá** lấy từ WTS: `LOCK` → khoá, giữ tới `UNLOCK`; khi khởi động truy vấn một lần
+  (`WTSQuerySessionInformationW` `WTSSessionInfoEx` → `WTS_SESSIONSTATE_LOCK`), không suy từ `OpenInputDesktop`.
+  Khoá/`WTS_REMOTE_DISCONNECT` → dừng ghi/tạm dừng run (FR-001, FR-022); lịch chuyển `waiting_unlock` (FR-043).
+- **Poll `OpenInputDesktop`** chỉ để phát hiện màn hình bảo mật (UAC/logon): lỗi mở → tạm dừng; mở lại được `Default`
+  → tiếp tục chờ người dùng, **không** tự coi là mở khoá. Chu kỳ 5 s khi rảnh, 1 s khi đang ghi/chạy (UAC → dừng
+  ≤ 1 s, khớp FR-022/SC-003).
+- **Còn mở**: RDP ngắt/nối lại (`WTS_REMOTE_DISCONNECT`) **không đo được** — máy công ty không có đường nào mở RDP; giữ
+  giả định xử lý như khoá theo Edge Case spec. Nếu môi trường M2 có phiên RDP thì kiểm bổ sung. UAC trong lượt đo đã
+  được người đo xác nhận (5 hộp `Start-Process cmd -Verb RunAs`).
 
 ## Constitution Check
 
