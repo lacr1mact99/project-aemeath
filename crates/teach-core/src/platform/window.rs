@@ -58,6 +58,7 @@ pub fn foreground() -> Option<WindowInfo> {
 }
 
 /// Restores the window if minimised and makes it the foreground window; `Err` when Windows refuses.
+/// Windows refuses unless this process sent the latest input: `SystemDesktop` sends one through the `Gate` first.
 pub fn bring_to_foreground(hwnd: isize) -> Result<(), String> {
     let h = HWND(hwnd as _);
     unsafe {
