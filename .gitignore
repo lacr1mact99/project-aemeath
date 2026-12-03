@@ -4,3 +4,4 @@ target/
 .vscode/
 .idea/
 Thumbs.db
+.claude/worktrees/

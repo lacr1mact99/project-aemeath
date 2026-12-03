@@ -5,10 +5,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
     KEYEVENTF_UNICODE, MOUSE_EVENT_FLAGS, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN,
     MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
-    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput,
+    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput,
     VIRTUAL_KEY,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+};
 
 /// `dwExtraInfo` of every input injected by the core; hooks use it to tell core input from user input.
 pub const TEACH_MAGIC: usize = 0x7EAC_4A5C;
@@ -60,18 +62,39 @@ pub struct SystemSender;
 
 impl Sender for SystemSender {
     fn send(&self, events: &[Event]) {
-        let (width, height) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
-        let inputs: Vec<INPUT> = events.iter().map(|e| to_input(e, width, height)).collect();
+        let desk = unsafe {
+            VirtualDesk {
+                left: GetSystemMetrics(SM_XVIRTUALSCREEN),
+                top: GetSystemMetrics(SM_YVIRTUALSCREEN),
+                width: GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                height: GetSystemMetrics(SM_CYVIRTUALSCREEN),
+            }
+        };
+        let inputs: Vec<INPUT> = events.iter().map(|e| to_input(e, desk)).collect();
         unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
     }
 }
 
-fn to_input(event: &Event, screen_width: i32, screen_height: i32) -> INPUT {
+#[derive(Clone, Copy)]
+struct VirtualDesk {
+    left: i32,
+    top: i32,
+    width: i32,
+    height: i32,
+}
+
+impl VirtualDesk {
+    fn normalize(self, x: i32, y: i32) -> (i32, i32) {
+        let scale = |offset: i32, extent: i32| (offset as i64 * 65535 / (extent - 1).max(1) as i64) as i32;
+        (scale(x - self.left, self.width), scale(y - self.top, self.height))
+    }
+}
+
+fn to_input(event: &Event, desk: VirtualDesk) -> INPUT {
     match *event {
         Event::MouseMove { x, y } => {
-            let absolute_x = x * 65535 / (screen_width - 1).max(1);
-            let absolute_y = y * 65535 / (screen_height - 1).max(1);
-            mouse_input(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, absolute_x, absolute_y, 0)
+            let (absolute_x, absolute_y) = desk.normalize(x, y);
+            mouse_input(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, absolute_x, absolute_y, 0)
         }
         Event::MouseButton { button, down } => mouse_input(button_flag(button, down), 0, 0, 0),
         Event::Wheel { delta } => mouse_input(MOUSEEVENTF_WHEEL, 0, 0, delta as u32),
@@ -276,6 +299,14 @@ impl Gate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalize_spans_virtual_desk_including_negative_origin() {
+        let desk = VirtualDesk { left: -1920, top: 0, width: 3840, height: 1080 };
+        assert_eq!(desk.normalize(-1920, 0), (0, 0));
+        assert_eq!(desk.normalize(1919, 1079), (65535, 65535));
+        assert_eq!(desk.normalize(0, 0).0, 1920 * 65535 / 3839);
+    }
     use std::sync::mpsc;
     use std::time::Duration;
 
