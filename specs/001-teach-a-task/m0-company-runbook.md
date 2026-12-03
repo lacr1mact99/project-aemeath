@@ -15,7 +15,7 @@ Kết quả đo trên máy dev **không** thay được kết quả máy công t
 
 1. **Hỏi IT trước**: có được chạy exe tự build (chưa ký số) trên máy công ty không, có được cài Rust không, có được
    dùng API key model cho mục đích đo không. Không tự vượt chính sách nhóm (GPO), AppLocker hay phần mềm diệt virus.
-2. Chuẩn bị đủ thông tin model cho **cả DeepSeek và GLM**: base URL (dạng `https://.../v1`), tên model, API key.
+2. Chuẩn bị đủ thông tin model cho **cả DeepSeek và GLM**: base URL (dạng `https://.../v1` hoặc `http://.../v1`), tên model, API key.
 3. Chọn một trong hai cách đưa chương trình sang:
 
 **Cách A — mang exe đã build sẵn** (khi máy công ty không có Rust hoặc không vào được crates.io). Trên máy dev:
@@ -83,6 +83,8 @@ cargo run --release --example spike_probe -- --url "https://<máy chủ>/v1" --m
 Remove-Item Env:TEACH_API_KEY
 ```
 
+- Máy chủ chỉ có `http://` (spike in `refused: base_url must be https://...`): thêm `--allow-plain-http`. Spike in
+  `WARNING: plain http` — khoá API đi không mã hoá trong mạng nội bộ; ghi điều này vào kết quả.
 - Nếu báo lỗi proxy hoặc kết nối: thêm `--proxy "<proxy IT cung cấp>"`. Spike in cả cấu hình proxy hệ thống
   (chỉ đọc) để đối chiếu.
 - Nếu báo lỗi chứng chỉ TLS: ghi nguyên văn lỗi. Spike dùng kho chứng chỉ Windows, nên CA nội bộ do IT cài phải

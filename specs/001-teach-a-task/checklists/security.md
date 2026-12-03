@@ -37,7 +37,7 @@
 
 - [x] CHK017 - FR-033/SC-009 ("không gửi nội dung đã gõ") có mâu thuẫn với FR-030 (được gửi tiêu đề cửa sổ, tên phần tử) không, khi tiêu đề cửa sổ hoặc tên phần tử chứa đúng văn bản người dùng vừa gõ (ví dụ "BaoCao-KHACH-ABC.txt - Notepad", hay ô có Name trùng Value)? [Conflict, Spec §FR-030, §FR-033, §SC-009]
 - [x] CHK018 - Nếu chấp nhận gửi tiêu đề/tên phần tử, có yêu cầu lọc (bỏ chuỗi trùng với giá trị tham số, văn bản đã gõ, bí mật) trước khi gửi không, và SC-009 có được viết lại cho đo được không? [Gap, Measurability, Spec §SC-009]
-- [x] CHK019 - Có yêu cầu bắt buộc kết nối mã hoá tới máy chủ model và cấm tắt kiểm tra chứng chỉ không? Spec hiện không nói gì về việc dùng địa chỉ không mã hoá. [Gap, Spec §FR-035]
+- [x] CHK019 - Có yêu cầu bắt buộc kết nối mã hoá tới máy chủ model và cấm tắt kiểm tra chứng chỉ không? Spec hiện không nói gì về việc dùng địa chỉ không mã hoá. [Gap, Spec §FR-035] — 2026-12-03: `http://` ngoài loopback chỉ khi bật `allow_plain_http` (máy chủ model công ty không có TLS)
 - [x] CHK020 - Khi đổi địa chỉ máy chủ model hoặc tên model, thông báo dữ liệu (FR-037) có phải xác nhận lại không? [Gap, Spec §FR-037]
 - [x] CHK021 - Mối đe doạ "tiêm lệnh qua nội dung màn hình" (tên phần tử/văn bản trong ứng dụng đích hoặc trang web cố tình hướng model chọn sai, hay giả một hộp thoại để model chọn `dismiss`) có được nêu và gắn với biện pháp giảm thiểu trong yêu cầu không? [Gap, Spec §FR-028, §FR-029]
 - [x] CHK022 - Có yêu cầu giới hạn kích thước và thời gian của câu trả lời model (câu trả lời rất dài hoặc treo) không, ngoài timeout 30 giây? [Gap, Spec §FR-031, §FR-032]

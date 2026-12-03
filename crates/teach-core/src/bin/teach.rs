@@ -18,7 +18,7 @@ teach skill set <skill> <step> [--approval on|off] [--repeat-safe on|off]
 teach skill param <skill> <step> --from <i> --to <j> --name <n> [--description <d>] [--example <e>]
 teach skill secret <skill> <step> --key <k>
 teach skill confirm <skill> <run_id>
-teach config set-model --url <u> --name <n> | set-key | accept-notice
+teach config set-model --url <u> --name <n> [--allow-plain-http] | set-key | accept-notice
 teach secret set <key>
 teach eval [--cases <file>] [--publish]
 teach bench <dir> --mode 1|2|3
@@ -36,7 +36,7 @@ enum Cli {
     SkillParam { skill: String, step: u32, from: u32, to: u32, name: String, description: Option<String>, example: Option<String> },
     SkillSecret { skill: String, step: u32, key: String },
     SkillConfirm { skill: String, run_id: String },
-    ConfigSetModel { url: String, name: String },
+    ConfigSetModel { url: String, name: String, allow_plain_http: bool },
     ConfigSetKey,
     ConfigAcceptNotice,
     SecretSet { key: String },
@@ -177,8 +177,9 @@ fn parse(argv: Vec<String>) -> Result<Cli, String> {
                 "set-model" => {
                     let url = a.req("--url")?;
                     let name = a.req("--name")?;
+                    let allow_plain_http = a.flag("--allow-plain-http");
                     a.positional::<0>()?;
-                    Cli::ConfigSetModel { url, name }
+                    Cli::ConfigSetModel { url, name, allow_plain_http }
                 }
                 "set-key" => {
                     a.positional::<0>()?;
@@ -325,10 +326,11 @@ fn exec(engine: &Engine, cli: Cli) -> Result<ExitCode, EngineError> {
                 print!("{}", skill.to_yaml().unwrap_or_default());
             }
         }
-        Cli::ConfigSetModel { url, name } => {
+        Cli::ConfigSetModel { url, name, allow_plain_http } => {
             let mut s = engine.settings();
             s.model.base_url = url;
             s.model.name = name;
+            s.model.allow_plain_http = allow_plain_http;
             engine.call(Command::SaveSettings(Box::new(s)))?;
         }
         Cli::ConfigSetKey => {
@@ -400,7 +402,11 @@ mod tests {
             })
         );
         assert_eq!(p("skill set demo 2 --approval on"), Ok(Cli::SkillSet { skill: "demo".into(), step: 2, approval: Some(true), repeat_safe: None }));
-        assert_eq!(p("config set-model --name m --url https://x/v1"), Ok(Cli::ConfigSetModel { url: "https://x/v1".into(), name: "m".into() }));
+        assert_eq!(p("config set-model --name m --url https://x/v1"), Ok(Cli::ConfigSetModel { url: "https://x/v1".into(), name: "m".into(), allow_plain_http: false }));
+        assert_eq!(
+            p("config set-model --url http://llm.corp/v1 --name m --allow-plain-http"),
+            Ok(Cli::ConfigSetModel { url: "http://llm.corp/v1".into(), name: "m".into(), allow_plain_http: true })
+        );
         assert_eq!(p("bench skills --mode 2"), Ok(Cli::Bench { dir: "skills".into(), mode: 2 }));
         assert_eq!(p("skill list"), Ok(Cli::SkillList));
 

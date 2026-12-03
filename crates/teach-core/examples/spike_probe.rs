@@ -14,7 +14,8 @@
 //! Remove-Item Env:TEACH_API_KEY
 //! ```
 //! Kết quả (dòng `0.10: ...` và các dòng nhãn) PHẢI ghi vào specs/001-teach-a-task/research.md
-//! §Kết quả M0. `--insecure-http-loopback-only` cho phép `http://127.0.0.1|localhost` (máy chủ giả).
+//! §Kết quả M0. `--allow-plain-http` cho phép `http://` (máy chủ model nội bộ không có TLS, hoặc máy chủ giả
+//! trên loopback): khoá API và request đi không mã hoá — chỉ dùng trong mạng công ty.
 
 use serde_json::{Value, json};
 use std::process::{Command, ExitCode};
@@ -39,7 +40,7 @@ struct Args {
     proxy: Option<String>,
     n: usize,
     timeout: u64,
-    loopback_http: bool,
+    allow_plain_http: bool,
 }
 
 struct Reply {
@@ -56,7 +57,7 @@ struct Ctx {
 }
 
 fn parse_args() -> Result<Args, String> {
-    let mut a = Args { url: String::new(), model: String::new(), proxy: None, n: 20, timeout: 30, loopback_http: false };
+    let mut a = Args { url: String::new(), model: String::new(), proxy: None, n: 20, timeout: 30, allow_plain_http: false };
     let mut it = std::env::args().skip(1);
     while let Some(f) = it.next() {
         let mut val = |name: &str| it.next().ok_or(format!("{name} needs a value"));
@@ -66,12 +67,12 @@ fn parse_args() -> Result<Args, String> {
             "--proxy" => a.proxy = Some(val("--proxy")?),
             "--n" => a.n = val("--n")?.parse().map_err(|_| "--n: not a number")?,
             "--timeout" => a.timeout = val("--timeout")?.parse().map_err(|_| "--timeout: not a number")?,
-            "--insecure-http-loopback-only" => a.loopback_http = true,
+            "--allow-plain-http" => a.allow_plain_http = true,
             other => return Err(format!("unknown argument {other}")),
         }
     }
     if a.url.is_empty() || a.model.is_empty() || a.n == 0 {
-        return Err("usage: spike_probe --url <base_url> --model <name> [--proxy <url>] [--n 20] [--timeout 30] [--insecure-http-loopback-only]".into());
+        return Err("usage: spike_probe --url <base_url> --model <name> [--proxy <url>] [--n 20] [--timeout 30] [--allow-plain-http]".into());
     }
     Ok(a)
 }
@@ -268,9 +269,11 @@ fn main() -> ExitCode {
     };
     match scheme_host(&a.url) {
         Some(("https", _)) => {}
-        Some(("http", h)) if a.loopback_http && (h == "127.0.0.1" || h == "localhost") => {}
+        Some(("http", _)) if a.allow_plain_http => {
+            println!("WARNING: plain http — API key and requests are sent unencrypted");
+        }
         _ => {
-            eprintln!("refused: base_url must be https:// without credentials (http only for 127.0.0.1/localhost with --insecure-http-loopback-only)");
+            eprintln!("refused: base_url must be https:// without credentials (http:// only with --allow-plain-http)");
             return ExitCode::from(2);
         }
     }

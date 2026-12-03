@@ -433,7 +433,9 @@ impl Engine {
             return Err(self.invalid(errs));
         }
         let cur = self.settings();
-        let same_model = s.model.base_url == cur.model.base_url && s.model.name == cur.model.name;
+        let same_model = s.model.base_url == cur.model.base_url
+            && s.model.name == cur.model.name
+            && s.model.allow_plain_http == cur.model.allow_plain_http;
         s.model.data_notice_accepted = same_model && cur.model.data_notice_accepted;
         self.inner.store.save_settings(&s).map_err(|e| store_error(self.lang(), e))?;
         *self.inner.settings.write().unwrap_or_else(|e| e.into_inner()) = s;
@@ -589,12 +591,15 @@ fn store_error(lang: i18n::Lang, e: StoreError) -> EngineError {
     EngineError { code, message, fields: Vec::new() }
 }
 
-/// FR-035: `https://`, hoặc `http://` chỉ tới loopback.
-fn allowed_base_url(url: &str) -> bool {
+/// FR-035: `https://`; `http://` tới loopback, hoặc tới bất kỳ máy nào khi bật `allow_plain_http`.
+fn allowed_base_url(url: &str, allow_plain_http: bool) -> bool {
     if url.starts_with("https://") {
         return true;
     }
     let Some(rest) = url.strip_prefix("http://") else { return false };
+    if allow_plain_http {
+        return !rest.is_empty();
+    }
     let authority = rest.split('/').next().unwrap_or_default();
     let host = match authority.strip_prefix('[') {
         Some(v6) => v6.split(']').next().unwrap_or_default(),
@@ -608,7 +613,7 @@ fn validate_settings(s: &Settings) -> Vec<FieldError> {
     if s.version != 1 {
         errs.push(field("version", "unsupported"));
     }
-    if !s.model.base_url.is_empty() && !allowed_base_url(&s.model.base_url) {
+    if !s.model.base_url.is_empty() && !allowed_base_url(&s.model.base_url, s.model.allow_plain_http) {
         errs.push(field("model.base_url", "url"));
     }
     let positive = [

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use teach_core::engine::*;
 use teach_core::i18n::ErrorCode;
 use teach_core::skill::Skill;
-use teach_core::store::Store;
+use teach_core::store::{Settings, Store};
 
 static SEQ: AtomicU32 = AtomicU32::new(0);
 
@@ -257,20 +257,43 @@ fn changing_model_resets_data_notice_and_caller_cannot_accept_it() {
 }
 
 #[test]
-fn plain_http_only_to_loopback() {
+fn plain_http_only_to_loopback_unless_allowed() {
     let t = Tmp::new();
     let (e, _rx) = engine(&t);
-    let try_url = |url: &str| {
+    let try_url = |url: &str, allow_plain_http: bool| {
         let mut s = e.settings();
         s.model.base_url = url.into();
+        s.model.allow_plain_http = allow_plain_http;
         e.call(Command::SaveSettings(Box::new(s))).is_ok()
     };
     for ok in ["http://127.0.0.1:8080/v1", "http://localhost/v1", "http://[::1]:9000/v1", "https://llm.corp/v1"] {
-        assert!(try_url(ok), "{ok}");
+        assert!(try_url(ok, false), "{ok}");
     }
     for bad in ["http://llm.corp/v1", "http://127.0.0.1.evil.com/v1", "http://10.0.0.5/v1", "ftp://127.0.0.1"] {
-        assert!(!try_url(bad), "{bad}");
+        assert!(!try_url(bad, false), "{bad}");
     }
+    for ok in ["http://llm.corp/v1", "http://10.0.0.5:8000/v1"] {
+        assert!(try_url(ok, true), "{ok}");
+    }
+    for bad in ["ftp://10.0.0.5", "http://"] {
+        assert!(!try_url(bad, true), "{bad}");
+    }
+}
+
+#[test]
+fn toggling_plain_http_resets_data_notice() {
+    let t = Tmp::new();
+    let mut s = Settings::default();
+    s.model.base_url = "http://127.0.0.1:8080/v1".into();
+    s.model.name = "m".into();
+    s.model.data_notice_accepted = true;
+    Store::open(&t.0).save_settings(&s).unwrap();
+    let (e, _rx) = engine(&t);
+    assert!(e.settings().model.data_notice_accepted);
+    let mut s = e.settings();
+    s.model.allow_plain_http = true;
+    e.call(Command::SaveSettings(Box::new(s))).unwrap();
+    assert!(!e.settings().model.data_notice_accepted);
 }
 
 const SKILL: &str = "version: 1\nname: demo\ndescription: d\nsteps:\n  - id: 1\n    intent: wait\n    action: wait\n    wait_ms: 10\n";
