@@ -364,7 +364,7 @@ where
         for r in records {
             let Ok(due) = DateTime::parse_from_rfc3339(&r.due) else { continue };
             let due = due.with_timezone(&Utc);
-            let settled = matches!(r.event, Event::RunStarted | Event::Skipped | Event::Missed);
+            let settled = matches!(r.event, Event::RunStarted | Event::RunFinished | Event::Skipped | Event::Missed);
             let mark = if settled { due } else { due - TimeDelta::seconds(1) };
             self.watermark.entry(r.schedule.clone()).and_modify(|w| *w = (*w).max(mark)).or_insert(mark);
         }
@@ -388,7 +388,7 @@ where
     }
 
     pub fn run_now(&mut self, prompt: u64, env: &Env) -> Result<Vec<Output>, Invalid> {
-        let mut o = self.take_by_prompt(prompt)?;
+        let mut o = self.take_by_prompt(prompt, env.now)?;
         let mut out = vec![close(&o, prompt, CloseReason::Answered)];
         o.prompt = None;
         if env.now >= o.window_end {
@@ -405,8 +405,8 @@ where
             self.occurrences.push(o);
         } else {
             o.state = State::Running;
-            out.push(Output::StartRun { key: o.key.clone(), skill: o.skill.clone(), inputs: o.inputs.clone() });
             out.push(self.history(&o.key, Event::RunStarted, env.now));
+            out.push(Output::StartRun { key: o.key.clone(), skill: o.skill.clone(), inputs: o.inputs.clone() });
             self.occurrences.push(o);
         }
         Ok(out)
@@ -417,7 +417,7 @@ where
         if minutes == 0 {
             return Err(Invalid);
         }
-        let mut o = self.take_by_prompt(prompt)?;
+        let mut o = self.take_by_prompt(prompt, now)?;
         o.prompt = None;
         o.state = State::Postponed;
         o.postponed_until = now + TimeDelta::minutes(minutes.into());
@@ -428,7 +428,7 @@ where
     }
 
     pub fn skip(&mut self, prompt: u64, now: DateTime<Utc>) -> Result<Vec<Output>, Invalid> {
-        let o = self.take_by_prompt(prompt)?;
+        let o = self.take_by_prompt(prompt, now)?;
         Ok(vec![close(&o, prompt, CloseReason::Answered), self.skipped(&o.key, SkipReason::User, now)])
     }
 
@@ -442,9 +442,14 @@ where
         vec![Output::History(record)]
     }
 
-    fn take_by_prompt(&mut self, prompt: u64) -> Result<Occurrence, Invalid> {
-        let i =
-            self.occurrences.iter().position(|o| o.prompt.as_ref().is_some_and(|p| p.id == prompt)).ok_or(Invalid)?;
+    /// The occurrence whose prompt `prompt` is still open at `now`; a prompt past its deadline is already
+    /// expired even before the next tick closes it.
+    fn take_by_prompt(&mut self, prompt: u64, now: DateTime<Utc>) -> Result<Occurrence, Invalid> {
+        let i = self
+            .occurrences
+            .iter()
+            .position(|o| o.prompt.as_ref().is_some_and(|p| p.id == prompt && now < p.deadline))
+            .ok_or(Invalid)?;
         Ok(self.occurrences.remove(i))
     }
 

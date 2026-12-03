@@ -216,7 +216,8 @@ fn idle_machine_asks_within_30s_and_never_runs_without_run_now() {
 
     let out = w.run_now(a[0].0).unwrap();
     assert_eq!(w.start_runs(), 1);
-    assert!(matches!(&out[1], Output::StartRun { key, .. } if key == &a[0].1));
+    assert!(matches!(&out[1], Output::History(r) if r.event == Event::RunStarted), "history is written before the run starts");
+    assert!(matches!(&out[2], Output::StartRun { key, .. } if key == &a[0].1));
     assert_eq!(events(&out), vec![Event::RunStarted]);
     assert_eq!(w.m.state_of(&a[0].1), Some(State::Running));
 }
@@ -353,14 +354,15 @@ fn run_now_while_locked_waits_for_unlock_instead_of_running() {
 }
 
 #[test]
-fn run_now_after_wait_window_is_missed() {
+fn run_now_after_prompt_deadline_is_invalid_and_tick_records_missed() {
     let mut s = sched("s1", "a", DAILY_8);
     s.wait_window_minutes = 120;
     let mut w = World::new(vn(), vec![s], due() - min(1));
     let p = asks(&w.run_until(due() + TimeDelta::seconds(15), 15))[0].0;
     w.now = due() + min(121);
-    let out = w.run_now(p).unwrap();
-    assert_eq!(events(&out), vec![Event::Missed]);
+    assert!(w.run_now(p).is_err());
+    let out = w.run_until(w.now + TimeDelta::seconds(15), 15);
+    assert!(events(&out).contains(&Event::Missed));
     assert_eq!(w.start_runs(), 0);
 }
 
@@ -564,6 +566,14 @@ fn restart_after_three_days_asks_nearest_only_and_marks_older_missed() {
     assert_eq!(missed, vec!["2026-11-28T08:00:00+07:00".to_string(), "2026-11-29T08:00:00+07:00".to_string()]);
     assert_eq!(asks(&out).len(), 1);
     assert_eq!(asks(&out)[0].1, due_key("s1", due()));
+    assert_eq!(w.start_runs(), 0);
+}
+
+#[test]
+fn restart_with_only_run_finished_recorded_does_not_ask_that_due_again() {
+    let history = [history_at("2026-11-30T08:00:00+07:00", Event::RunFinished)];
+    let mut w = World::build(vn(), vec![sched("s1", "a", DAILY_8)], utc(2026, 11, 30, 1, 10, 0), cfg(), &history);
+    assert!(asks(&w.run_until(w.now + min(30), 15)).is_empty());
     assert_eq!(w.start_runs(), 0);
 }
 
