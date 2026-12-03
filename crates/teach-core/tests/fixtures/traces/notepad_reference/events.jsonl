@@ -1,0 +1,9 @@
+{"t_ms":1000,"kind":"type","text":"Xin chào","element":{"name":"Text editor","role":"Edit","automation_id":"15","class_name":"","path":[],"rect":[110,140,780,540],"is_password":false},"shot_before":"0001a.png","shot_after":"0001b.png","window":{"title":"Untitled - Notepad","process":"notepad.exe","process_path":"C:\\Windows\\System32\\notepad.exe","rect":[100,100,800,600]}}
+{"t_ms":1300,"kind":"state","after_t_ms":1000,"focused_title":"*Untitled - Notepad","new_elements":[]}
+{"t_ms":2000,"kind":"hotkey","keys":"Ctrl+S","window":{"title":"*Untitled - Notepad","process":"notepad.exe","process_path":"C:\\Windows\\System32\\notepad.exe","rect":[100,100,800,600]}}
+{"t_ms":2400,"kind":"state","after_t_ms":2000,"focused_title":"Save As","new_elements":[{"name":"File name:","role":"Edit","automation_id":"1001"},{"name":"Save","role":"Button","automation_id":"1"}]}
+{"t_ms":2500,"kind":"window_focus","window":{"title":"Save As","process":"notepad.exe","process_path":"C:\\Windows\\System32\\notepad.exe","rect":[200,200,600,400]}}
+{"t_ms":3000,"kind":"type","text":"ghichu-test.txt","element":{"name":"File name:","role":"Edit","automation_id":"1001","class_name":"","path":[],"rect":[260,300,400,24],"is_password":false},"window":{"title":"Save As","process":"notepad.exe","process_path":"C:\\Windows\\System32\\notepad.exe","rect":[200,200,600,400]}}
+{"t_ms":3300,"kind":"state","after_t_ms":3000,"focused_title":"Save As","new_elements":[{"name":"Save","role":"Button","automation_id":"1"}]}
+{"t_ms":4000,"kind":"click","button":"left","x":500,"y":300,"double":false,"element":{"name":"Save","role":"Button","automation_id":"1","class_name":"","path":[],"rect":[480,280,80,24],"is_password":false},"window":{"title":"Save As","process":"notepad.exe","process_path":"C:\\Windows\\System32\\notepad.exe","rect":[200,200,600,400]}}
+{"t_ms":4500,"kind":"state","after_t_ms":4000,"focused_title":"ghichu-test.txt - Notepad","new_elements":[]}

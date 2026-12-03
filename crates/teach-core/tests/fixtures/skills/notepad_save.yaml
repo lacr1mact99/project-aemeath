@@ -1,0 +1,130 @@
+version: 1
+name: luu-ghi-chu-va-gui
+description: Lưu ghi chú và gửi
+source_trace: '20261122-091500'
+steps:
+  - id: 1
+    intent: Gõ vào ô "Text editor"
+    action: type
+    window: {process: notepad.exe, title_contains: Notepad, process_path: 'C:\Windows\System32\notepad.exe'}
+    target:
+      - {automation_id: '15'}
+      - {role: Edit, name: Text editor}
+    text: Xin chào
+    expect: [{window_title_contains: '*Untitled - Notepad'}]
+  - id: 2
+    intent: Nhấn Ctrl+S
+    action: hotkey
+    window: {process: notepad.exe, title_contains: Notepad, process_path: 'C:\Windows\System32\notepad.exe'}
+    keys: Ctrl+S
+    expect:
+      - {window_title_contains: Save As}
+      - {element_exists: {automation_id: '1001'}}
+      - {element_exists: {automation_id: '1'}}
+  - id: 3
+    intent: Gõ vào ô "File name:"
+    action: type
+    window: {process: notepad.exe, title_contains: Save As, process_path: 'C:\Windows\System32\notepad.exe'}
+    target:
+      - {automation_id: '1001'}
+      - {role: Edit, name: 'File name:'}
+    text: ghichu-test.txt
+    expect: []
+    warnings: [unverifiable]
+  - id: 4
+    intent: Bấm "Save" (Button)
+    action: click
+    window: {process: notepad.exe, title_contains: Save As, process_path: 'C:\Windows\System32\notepad.exe'}
+    target:
+      - {automation_id: '1'}
+      - {role: Button, name: Save}
+      - {xy_in_window: [0.5, 0.25], at: {role: Button, name: Save}}
+    expect: [{window_title_contains: 'ghichu-test.txt - Notepad'}]
+  - id: 5
+    intent: Bấm tại vị trí 50%, 50% của cửa sổ
+    action: click
+    window: {process: notepad.exe, title_contains: Notepad, process_path: 'C:\Windows\System32\notepad.exe'}
+    target:
+      - {xy_in_window: [0.5, 0.5]}
+    expect: []
+    warnings: [coordinates_only, unverifiable]
+  - id: 6
+    intent: Bấm "Tiếp tục" (Text)
+    action: click
+    window: {process: notepad.exe, title_contains: Notepad, process_path: 'C:\Windows\System32\notepad.exe'}
+    target:
+      - {ocr_text: Tiếp tục}
+      - {xy_in_window: [0.25, 0.25], at: {role: Text}}
+    expect: []
+    warnings: [unverifiable]
+  - id: 7
+    intent: Bấm "Gửi" (Button)
+    action: click
+    window: {process: notepad.exe, title_contains: Notepad, process_path: 'C:\Windows\System32\notepad.exe'}
+    target:
+      - {role: Button, name: Gửi}
+      - {xy_in_window: [0.75, 0.75], at: {role: Button, name: Gửi}}
+    expect: [{element_exists: {role: Text, name: Đã gửi}}]
+    warnings: [suggest_approval]
+  - id: 8
+    intent: Gõ vào ô "Mật khẩu"
+    action: type
+    window: {process: notepad.exe, title_contains: Notepad, process_path: 'C:\Windows\System32\notepad.exe'}
+    target:
+      - {automation_id: pw}
+      - {role: Edit, name: Mật khẩu}
+    text: ''
+    expect: []
+    warnings: [text_not_recorded, unverifiable]
+  - id: 9
+    intent: Gõ vào ô "Mã"
+    action: type
+    window: {process: notepad.exe, title_contains: Notepad, process_path: 'C:\Windows\System32\notepad.exe'}
+    target:
+      - {role: Edit, name: Mã}
+    text: ''
+    expect: []
+    warnings: [text_not_recorded, unverifiable]
+  - id: 10
+    intent: Nhấn Ctrl+V
+    action: hotkey
+    window: {process: notepad.exe, title_contains: Notepad, process_path: 'C:\Windows\System32\notepad.exe'}
+    keys: Ctrl+V
+    expect: []
+    warnings: [unverifiable, clipboard_external]
+  - id: 11
+    intent: Bấm "Sao chép" (MenuItem)
+    action: click
+    window: {process: notepad.exe, title_contains: Notepad, process_path: 'C:\Windows\System32\notepad.exe'}
+    target:
+      - {role: MenuItem, name: Sao chép}
+      - {xy_in_window: [0.05, 0.05], at: {role: MenuItem, name: Sao chép}}
+    expect: []
+    warnings: [unverifiable]
+  - id: 12
+    intent: Bấm "OK" (OCR)
+    action: click
+    window: {process: notepad.exe, title_contains: Notepad, process_path: 'C:\Windows\System32\notepad.exe'}
+    target:
+      - {ocr_text: OK}
+      - {xy_in_window: [0.375, 0.25]}
+    expect: []
+    warnings: [unverifiable]
+  - id: 13
+    intent: Nhấn F5
+    action: hotkey
+    window: {process: notepad.exe, title_contains: Notepad, process_path: 'C:\Windows\System32\notepad.exe'}
+    keys: F5
+    expect: []
+    warnings: [unverifiable, clipboard_external]
+  - id: 14
+    intent: Cuộn trong "Text editor"
+    action: scroll
+    window: {process: notepad.exe, title_contains: Notepad, process_path: 'C:\Windows\System32\notepad.exe'}
+    target:
+      - {automation_id: '15'}
+      - {role: Edit, name: Text editor}
+      - {xy_in_window: [0.5, 0.5], at: {role: Edit, name: Text editor}}
+    scroll: {dx: 0, dy: -3}
+    expect: []
+    warnings: [unverifiable]
