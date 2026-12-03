@@ -231,3 +231,66 @@ fn substitute_keeps_secrets() {
     m.insert("tuan".to_string(), "2026-W47".to_string());
     assert_eq!(substitute("BaoCao-{{tuan}}.pdf {{secret:k}}", &m), "BaoCao-2026-W47.pdf {{secret:k}}");
 }
+
+const MARK_SKILL: &str = "version: 1\nname: demo\nsteps:\n  - id: 7\n    intent: Nhập\n    action: type\n    window: {process: a.exe}\n    text: \"Báo cáo 2026-W48.pdf\"\n    target: [{role: Edit, name: Tên}]\n  - id: 8\n    intent: Chờ\n    action: wait\n    wait_ms: 10\n";
+
+fn input(name: &str) -> Input {
+    Input { name: name.into(), description: "tuần".into(), example: "2026-W48".into() }
+}
+
+fn mark_skill() -> Skill {
+    Skill::from_yaml(MARK_SKILL).unwrap()
+}
+
+fn text_of(s: &Skill, id: u32) -> Option<&str> {
+    s.steps.iter().find(|x| x.id == id).and_then(|x| x.text.as_deref())
+}
+
+#[test]
+fn mark_parameter_replaces_range_and_adds_input() {
+    let mut s = mark_skill();
+    s.mark_parameter(7, 8, 16, input("tuan")).unwrap();
+    assert_eq!(text_of(&s, 7), Some("Báo cáo {{tuan}}.pdf"));
+    assert_eq!(s.inputs, vec![input("tuan")]);
+    assert!(s.validate().is_empty(), "{:?}", s.validate());
+}
+
+#[test]
+fn mark_parameter_reuses_existing_input_name() {
+    let mut s = mark_skill();
+    s.mark_parameter(7, 0, 3, input("tuan")).unwrap();
+    s.mark_parameter(7, 0, 3, Input { name: "tuan".into(), description: String::new(), example: String::new() })
+        .unwrap();
+    assert_eq!(s.inputs.len(), 1);
+    assert_eq!(s.inputs[0].description, "tuần");
+}
+
+#[test]
+fn mark_parameter_errors_leave_skill_unchanged() {
+    let before = mark_skill();
+    let cases: [(u32, usize, usize, &str, MarkError); 8] = [
+        (99, 0, 1, "x", MarkError::StepNotFound),
+        (8, 0, 1, "x", MarkError::NoText),
+        (7, 3, 3, "x", MarkError::InvalidRange),
+        (7, 5, 2, "x", MarkError::InvalidRange),
+        (7, 0, 999, "x", MarkError::InvalidRange),
+        (7, 0, 3, "Tuan", MarkError::InvalidName),
+        (7, 0, 3, "secret", MarkError::InvalidName),
+        (7, 0, 3, "", MarkError::InvalidName),
+    ];
+    for (id, a, b, name, want) in cases {
+        let mut s = mark_skill();
+        assert_eq!(s.mark_parameter(id, a, b, input(name)), Err(want), "{id} {a} {b} {name}");
+        assert_eq!(s, before);
+    }
+}
+
+#[test]
+fn mark_parameter_rejects_range_that_breaks_a_placeholder() {
+    let mut s = mark_skill();
+    s.mark_parameter(7, 0, 3, input("a")).unwrap();
+    let before = s.clone();
+    assert_eq!(text_of(&s, 7), Some("{{a}} cáo 2026-W48.pdf"));
+    assert_eq!(s.mark_parameter(7, 1, 3, input("b")), Err(MarkError::BadPlaceholder));
+    assert_eq!(s, before);
+}
