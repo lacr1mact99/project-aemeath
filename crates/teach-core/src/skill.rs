@@ -156,6 +156,15 @@ pub enum Condition {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkError {
+    StepNotFound,
+    NoText,
+    InvalidRange,
+    InvalidName,
+    BadPlaceholder,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     Draft,
     Ready,
@@ -575,6 +584,34 @@ impl Skill {
                 w
             })
             .collect()
+    }
+
+    /// Thay đoạn `[start, end)` (chỉ số theo ký tự) trong `text` của bước `step_id` bằng `{{input.name}}` và thêm
+    /// `input` vào danh sách tham số (đã có tham số cùng tên thì giữ nguyên bản cũ). Lỗi → skill không đổi.
+    pub fn mark_parameter(&mut self, step_id: u32, start: usize, end: usize, input: Input) -> Result<(), MarkError> {
+        if !valid_input_name(&input.name) || input.name == "secret" {
+            return Err(MarkError::InvalidName);
+        }
+        let step = self.steps.iter().find(|s| s.id == step_id).ok_or(MarkError::StepNotFound)?;
+        let text = step.text.as_deref().ok_or(MarkError::NoText)?;
+        let byte_at = |i: usize| text.char_indices().map(|(b, _)| b).chain([text.len()]).nth(i);
+        let (Some(from), Some(to)) = (byte_at(start), byte_at(end)) else {
+            return Err(MarkError::InvalidRange);
+        };
+        if start >= end {
+            return Err(MarkError::InvalidRange);
+        }
+        let replaced = format!("{}{{{{{}}}}}{}", &text[..from], input.name, &text[to..]);
+        if placeholders(&replaced).is_err() {
+            return Err(MarkError::BadPlaceholder);
+        }
+        let exists = self.inputs.iter().any(|i| i.name == input.name);
+        if !exists {
+            self.inputs.push(input);
+        }
+        let step = self.steps.iter_mut().find(|s| s.id == step_id).expect("step found above");
+        step.text = Some(replaced);
+        Ok(())
     }
 
     /// Ghi `compute_warnings()` vào từng bước (gọi trước khi lưu).
