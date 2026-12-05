@@ -2,11 +2,16 @@
 use crate::fold;
 use crate::i18n::{self, Lang, Msg};
 use crate::skill::{Action, At, Condition, FieldError, Launch, Scroll, Selector, Skill, Step, WindowMatch};
-use crate::store::{Store, StoreError};
+use crate::model::parse::Answer;
+use crate::model::prompt::{Question, label_this};
+use crate::model::redact::Redactor;
+use crate::model::{CallLog, Client, Outcome};
+use crate::store::{Store, StoreError, UpdateError};
 use crate::trace::{ClipOp, ClipSource, ElementInfo, Event, EventKind, Uncertain, WindowInfo, read_events, read_meta};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 const MAX_SLUG_LEN: usize = 56;
 const MAX_LABEL_NAME: usize = 60;
@@ -231,6 +236,61 @@ fn key_op(keys: &str) -> Option<ClipOp> {
         "ctrl+v" => Some(ClipOp::Paste),
         _ => None,
     }
+}
+
+/// Trần tổng thời gian gắn nhãn bằng model cho một skill (FR-011).
+pub const LABEL_BUDGET: Duration = Duration::from_secs(120);
+
+#[derive(serde::Serialize)]
+struct LabelLogLine<'a> {
+    step: u32,
+    #[serde(flatten)]
+    call: &'a CallLog,
+}
+
+/// Gắn nhãn nền sau khi skill nháp đã được trả (FR-011): mỗi bước tối đa 1 lời gọi (+1 hỏi lại), chỉ gửi bước đó.
+/// Chỉ đặt `intent` khi bước cùng `id` còn và `intent` vẫn bằng nhãn tất định lúc bắt đầu; không đụng trường khác.
+/// Skill bị xoá → dừng ngay. Lỗi model → giữ nhãn tất định và dừng (các bước sau cũng sẽ lỗi). Trả số bước đã đổi nhãn.
+pub fn label_steps(store: &Store, name: &str, client: &Client, lang: Lang, budget: Duration) -> Result<usize, StoreError> {
+    let started = Instant::now();
+    let (skill, _) = store.load_skill(name)?;
+    let typed = skill.steps.iter().filter_map(|s| s.text.as_deref()).flat_map(|t| t.split("{{").map(|p| p.rsplit("}}").next().unwrap_or(p)));
+    let examples = skill.inputs.iter().map(|i| i.example.as_str());
+    let redactor = Redactor::new(typed.chain(examples).collect::<Vec<_>>(), []);
+    let mut changed = 0;
+    for step in &skill.steps {
+        if started.elapsed() >= budget {
+            break;
+        }
+        let deterministic = step.intent.clone();
+        let mut calls = Vec::new();
+        let outcome = client.ask(&Question::Label { this: label_this(step), lang }, &redactor, &mut |c| calls.push(c));
+        struct Unchanged;
+        let updated = match &outcome {
+            Ok(Outcome::Answer(Answer::Intent(intent))) => match store.update_skill(name, |s| {
+                let st = s.steps.iter_mut().find(|st| st.id == step.id && st.intent == deterministic).ok_or(Unchanged)?;
+                st.intent = intent.clone();
+                Ok(())
+            }) {
+                Ok(_) => true,
+                Err(UpdateError::Apply(Unchanged)) => false,
+                Err(UpdateError::Store(StoreError::NotFound)) => return Ok(changed),
+                Err(UpdateError::Store(e)) => return Err(e),
+            },
+            _ => false,
+        };
+        if !store.skill_path(name).is_file() {
+            return Ok(changed);
+        }
+        for call in &calls {
+            store.append_jsonl(&store.label_log_path(name), &LabelLogLine { step: step.id, call })?;
+        }
+        changed += usize::from(updated);
+        if outcome.is_err() {
+            break;
+        }
+    }
+    Ok(changed)
 }
 
 fn new_step(id: u32, intent: String, action: Action, window: WindowMatch) -> Step {

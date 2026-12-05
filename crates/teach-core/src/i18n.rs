@@ -217,6 +217,33 @@ pub fn text(lang: Lang, msg: &Msg) -> String {
     }
 }
 
+/// Thông báo dữ liệu gửi model (FR-037, Constitution V): đúng danh sách trường được phép của `model/prompt.rs`.
+pub fn data_notice(lang: Lang, plain_http: bool) -> String {
+    let mut s = if lang == Lang::Vi {
+        String::from(
+            "Khi tự sửa chữa hoặc viết ý định cho bước, Teach gửi tới máy chủ model đã cấu hình các thông tin dạng văn bản sau: ý định của bước, loại hành động, tiêu đề cửa sổ, tên tiến trình, tên / vai trò / mã định danh / trạng thái của phần tử, tên ô đích và độ dài văn bản cần gõ.
+Không bao giờ gửi: ảnh chụp màn hình, giá trị bí mật, nội dung bộ nhớ tạm, văn bản đã gõ, giá trị tham số, giá trị của ô nhập.
+Lưu ý: tên phần tử và tiêu đề cửa sổ có thể chứa dữ liệu nghiệp vụ (tên khách hàng, số hoá đơn...). Đoạn nào trùng với văn bản đã gõ, giá trị tham số hoặc bí mật sẽ được che bằng ‹đã ẩn›.",
+        )
+    } else {
+        String::from(
+            "When repairing a step or writing step intents, Teach sends this text to the configured model server: the step intent, the action type, the window title, the process name, element name / role / automation id / state, the target field name and the length of the text to type.
+Never sent: screenshots, secret values, clipboard contents, typed text, parameter values, input field values.
+Note: element names and window titles may contain business data (customer names, invoice numbers...). Any part matching typed text, a parameter value or a secret is masked as ‹đã ẩn›.",
+        )
+    };
+    if plain_http {
+        s.push_str(if lang == Lang::Vi {
+            "
+CẢNH BÁO: địa chỉ máy chủ là http:// — khoá truy cập (API key) và mọi nội dung trên đi qua mạng KHÔNG được mã hoá."
+        } else {
+            "
+WARNING: the server address is http:// — the access key (API key) and all content above travel over the network UNENCRYPTED."
+        });
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

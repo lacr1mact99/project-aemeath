@@ -3,7 +3,12 @@ use std::process::ExitCode;
 use std::sync::mpsc::Receiver;
 use std::thread;
 use teach_core::engine::{Choice, Command, Engine, EngineError, Event, Reply, Secret, UserPrompt};
+use teach_core::eval::Report;
 use teach_core::i18n::Lang;
+use teach_core::model::parse::{self, Kind};
+use teach_core::model::prompt::{self, Question};
+use teach_core::model::redact::Redactor;
+use teach_core::model::{Client, Purpose, Thinking};
 use teach_core::skill::Status;
 use teach_core::store::Store;
 use windows::Win32::System::Console::{
@@ -344,6 +349,56 @@ fn exec(engine: &Engine, cli: Cli) -> Result<ExitCode, EngineError> {
             let Some(v) = read_secret_line() else { return Ok(ExitCode::from(1)) };
             engine.call(Command::SetApiKey(Secret(v)))?;
         }
+        Cli::ConfigAcceptNotice => {
+            if let Reply::Text(notice) = engine.call(Command::DataNotice)? {
+                eprintln!("{notice}
+");
+            }
+            eprint!("{}", t(lang, "Gõ yes để chấp nhận: ", "Type yes to accept: "));
+            _ = io::stderr().flush();
+            if !stdin_is_console() || read_line().as_deref().map(str::trim) != Some("yes") {
+                eprintln!("{}", t(lang, "Chưa chấp nhận.", "Not accepted."));
+                return Ok(ExitCode::from(1));
+            }
+            engine.call(Command::AcceptDataNotice)?;
+        }
+        Cli::Eval { cases, publish } => {
+            let extra = match cases {
+                Some(path) => match std::fs::read_to_string(&path) {
+                    Ok(text) => Some((path, text)),
+                    Err(e) => {
+                        eprintln!("teach: {path}: {e}");
+                        return Ok(ExitCode::from(1));
+                    }
+                },
+                None => None,
+            };
+            let report = engine.run_eval(extra)?;
+            print_report(&report);
+            if publish {
+                if !report.publishable() {
+                    eprintln!("teach: --publish needs the built-in set only (no --cases, no eval\\*.jsonl) and >= 90% in total and per kind");
+                    return Ok(ExitCode::from(1));
+                }
+                let json = serde_json::to_string_pretty(&report).unwrap_or_default();
+                let path = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/eval/last_result.json");
+                if let Err(e) = std::fs::write(path, json + "
+") {
+                    eprintln!("teach: {path}: {e}");
+                    return Ok(ExitCode::from(1));
+                }
+                println!("published: {path}");
+            }
+            if !report.passes() {
+                return Ok(ExitCode::from(1));
+            }
+        }
+        Cli::ProbeModel => {
+            let client = Client::from_settings(&engine.settings().model, Purpose::Synthetic).map_err(|e| engine.model_error(e))?;
+            if !probe(&client) {
+                return Ok(ExitCode::from(1));
+            }
+        }
         Cli::SecretSet { key } => {
             eprint!("{key}: ");
             let Some(v) = read_secret_line() else { return Ok(ExitCode::from(1)) };
@@ -355,6 +410,76 @@ fn exec(engine: &Engine, cli: Cli) -> Result<ExitCode, EngineError> {
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn print_report(r: &Report) {
+    let s = &r.scores;
+    println!("model: {}  fingerprint: {}  release_set: {}", r.model_name, r.fingerprint, r.release_set);
+    println!("pick_element {:>5.1}%  diagnose {:>5.1}%  label_step {:>5.1}%  total {:>5.1}%", s.pick_element * 100.0, s.diagnose * 100.0, s.label_step * 100.0, s.total * 100.0);
+    for c in r.cases.iter().filter(|c| !c.ok) {
+        println!("  fail: {}", c.id);
+    }
+    println!("{}", if r.passes() { "PASS" } else { "FAIL" });
+}
+
+const PROBE_QUESTION: &str = "STEP: Click the Save button
+ACTION: click
+WINDOW: \"Report - Editor\" (editor.exe)
+RECORDED TARGET: role=Button name=\"Save\" automation_id=btnSave
+CANDIDATES:
+1. Button \"Save draft\" id=btnDraft [enabled]
+2. Button \"Save\" id=btnSave2 [enabled]
+3. Button \"Close\" id=btnClose [enabled]";
+
+fn percentile(sorted: &[u64], p: f64) -> u64 {
+    let rank = ((p / 100.0) * sorted.len() as f64).ceil() as usize;
+    sorted.get(rank.clamp(1, sorted.len().max(1)) - 1).copied().unwrap_or(0)
+}
+
+/// Phép đo M0 0.10 thay spike T012: nội dung cố định tổng hợp (FR-037), không ghi log nội dung.
+fn probe(client: &Client) -> bool {
+    const N: usize = 20;
+    let user = format!("{PROBE_QUESTION}
+{}", prompt::answer_line(Kind::PickElement));
+    let Some(built) = prompt::build(&Question::Raw { kind: Kind::PickElement, user }, &Redactor::default()) else { return false };
+    let compat = client.test_connection();
+    let schema = serde_json::json!({"type": "json_schema", "json_schema": {"name": "pick", "strict": true, "schema": {
+        "type": "object", "properties": {"choice": {"type": "integer", "minimum": 1, "maximum": 3}}, "required": ["choice"], "additionalProperties": false}}});
+    let json_schema = client.send(&built.messages, Some(schema)).ok().and_then(|r| r.content.ok()).is_some_and(|c| parse::parse(Kind::PickElement, &c, 3).is_ok());
+    let (mut ok, mut ms, mut thinking) = (0, Vec::new(), Thinking::None);
+    for i in 1..=N {
+        match client.send(&built.messages, None) {
+            Ok(r) => {
+                ms.push(r.ms);
+                if r.thinking != Thinking::None {
+                    thinking = r.thinking;
+                }
+                let valid = r.content.as_deref().map_err(|e| *e).and_then(|c| parse::parse(Kind::PickElement, c, 3));
+                ok += usize::from(valid.is_ok());
+                eprintln!("  {i:>2}/{N} {} ms {}", r.ms, valid.map(|a| a.to_json().to_string()).unwrap_or_else(|e| e.code().to_owned()));
+            }
+            Err(e) => eprintln!("  {i:>2}/{N} {e}"),
+        }
+    }
+    ms.sort_unstable();
+    let pass = ok * 20 >= N * 19;
+    let thinking = match thinking {
+        Thinking::Tag => "think_tag",
+        Thinking::Field => "reasoning_field",
+        Thinking::None => "none",
+    };
+    println!(
+        "probe-model: openai={} json_schema={} thinking={thinking} p50_ms={} p95_ms={} json_ok={ok}/{N} {}",
+        match compat {
+            Ok(()) => "yes".to_owned(),
+            Err(e) => format!("no({e})"),
+        },
+        if json_schema { "yes" } else { "no" },
+        percentile(&ms, 50.0),
+        percentile(&ms, 95.0),
+        if pass { "PASS" } else { "FAIL" }
+    );
+    pass
 }
 
 fn main() -> ExitCode {

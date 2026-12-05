@@ -1,5 +1,7 @@
 //! Bề mặt điều khiển (contracts/control-surface.md): `Engine::call(Command) -> Reply`, sự kiện qua `Receiver<Event>`.
+use crate::eval::{self, Report};
 use crate::i18n::{self, ErrorCode, Msg};
+use crate::model::{Client, ModelError, Purpose};
 use crate::secrets::{self, Account};
 use crate::skill::{self, FieldError, Skill, Status};
 use crate::store::{Settings, Store, StoreError};
@@ -8,6 +10,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::fs;
 use std::io;
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::thread;
@@ -41,6 +44,13 @@ pub enum Command {
     SaveSettings(Box<Settings>),
     SetApiKey(Secret),
     ApiKeySet,
+    DataNotice,
+    AcceptDataNotice,
+    TestConnection,
+    /// Đổi thư mục dữ liệu (FR-038); có hiệu lực ở lần mở lõi sau.
+    SetDataDir { path: PathBuf },
+    /// Chạy bộ câu hỏi mẫu trên luồng worker; tiến độ qua `eval_progress` / `eval_done`.
+    RunEval,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -51,6 +61,7 @@ pub enum Reply {
     Skill { skill: Box<Skill>, revision: String },
     Saved { revision: String, status_changed: bool },
     Settings(Box<Settings>),
+    Text(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -73,6 +84,7 @@ pub struct EngineError {
 pub enum Activity {
     Recording,
     Running { run_id: String },
+    Evaluating,
 }
 
 pub type PromptId = u64;
@@ -226,6 +238,8 @@ pub fn run_prompt_timeout(settings: &Settings, scheduled: bool) -> Duration {
 pub enum Event {
     Prompt(UserPrompt),
     PromptClosed { id: PromptId, reason: CloseReason },
+    EvalProgress { done: usize, total: usize },
+    EvalDone(Result<Box<Report>, EngineError>),
 }
 
 struct OpenPrompt {
@@ -373,6 +387,32 @@ impl Engine {
                 Ok(Reply::Done)
             }
             Command::ApiKeySet => secrets::exists(Account::ModelApiKey).map(Reply::Bool).map_err(|e| self.secret_error(e)),
+            Command::DataNotice => {
+                let s = self.settings();
+                Ok(Reply::Text(i18n::data_notice(s.language, s.model.base_url.starts_with("http://"))))
+            }
+            Command::AcceptDataNotice => {
+                let mut s = self.settings();
+                if s.model.base_url.is_empty() || s.model.name.is_empty() {
+                    return Err(self.model_error(ModelError::NotConfigured));
+                }
+                s.model.data_notice_accepted = true;
+                self.store_settings(s).map(|()| Reply::Done)
+            }
+            Command::TestConnection => {
+                let client = Client::from_settings(&self.settings().model, Purpose::Synthetic).map_err(|e| self.model_error(e))?;
+                client.test_connection().map(|()| Reply::Done).map_err(|e| self.model_error(e))
+            }
+            Command::SetDataDir { path } => {
+                Store::write_location(&Store::default_root().map_err(se)?, &path).map_err(se)?;
+                Ok(Reply::Done)
+            }
+            Command::RunEval => self
+                .start_job(Activity::Evaluating, |e| {
+                    let result = e.run_eval(None).map(Box::new);
+                    e.emit(Event::EvalDone(result));
+                })
+                .map(|()| Reply::Done),
         }
     }
 
@@ -428,6 +468,49 @@ impl Engine {
         Ok(Reply::Saved { revision, status_changed })
     }
 
+    pub fn model_error(&self, e: ModelError) -> EngineError {
+        let mut err = self.error(ErrorCode::Model);
+        err.message = format!("{}: {e}", err.message);
+        err
+    }
+
+    /// Chạy bộ câu hỏi mẫu đồng bộ trên luồng gọi (CLI; `Command::RunEval` gọi hàm này trên worker).
+    /// `release_set` chỉ khi đúng bộ nhúng: không `extra` và không có `eval\*.jsonl` trong thư mục dữ liệu.
+    /// Kết quả ghi vào `eval\results\<model>-<thời điểm>.json`.
+    pub fn run_eval(&self, extra: Option<(String, String)>) -> Result<Report, EngineError> {
+        let client = Client::from_settings(&self.settings().model, Purpose::UiData).map_err(|e| self.model_error(e))?;
+        let bad = |m: String| EngineError { message: m, ..self.error(ErrorCode::Invalid) };
+        let mut cases = eval::parse_cases("default.jsonl", eval::DEFAULT_CASES).map_err(bad)?;
+        let mut release_set = extra.is_none();
+        let dir = self.inner.store.root().join("eval");
+        let mut user_files: Vec<PathBuf> = fs::read_dir(&dir)
+            .map(|rd| rd.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jsonl")).collect())
+            .unwrap_or_default();
+        user_files.sort();
+        for f in user_files {
+            let text = fs::read_to_string(&f).map_err(|e| self.io_error(e.to_string()))?;
+            cases.extend(eval::parse_cases(&f.to_string_lossy(), &text).map_err(bad)?);
+            release_set = false;
+        }
+        if let Some((source, text)) = extra {
+            cases.extend(eval::parse_cases(&source, &text).map_err(bad)?);
+        }
+        let report = eval::run(&client, &cases, release_set, &mut |done, total| self.emit(Event::EvalProgress { done, total }))
+            .map_err(|e| self.model_error(e))?;
+        let json = serde_json::to_string_pretty(&report).map_err(|e| self.io_error(e.to_string()))?;
+        let path = dir.join("results").join(eval::result_file_name(&report.model_name, Local::now()));
+        self.inner.store.write_text(&path, &json).map_err(|e| store_error(self.lang(), e))?;
+        Ok(report)
+    }
+
+    fn store_settings(&self, s: Settings) -> Result<(), EngineError> {
+        let lang = self.lang();
+        let mut cached = self.inner.settings.write().unwrap_or_else(|e| e.into_inner());
+        self.inner.store.save_settings(&s).map_err(|e| store_error(lang, e))?;
+        *cached = s;
+        Ok(())
+    }
+
     fn save_settings(&self, mut s: Settings) -> Result<(), EngineError> {
         let errs = validate_settings(&s);
         if !errs.is_empty() {
@@ -438,11 +521,7 @@ impl Engine {
             && s.model.name == cur.model.name
             && s.model.allow_plain_http == cur.model.allow_plain_http;
         s.model.data_notice_accepted = same_model && cur.model.data_notice_accepted;
-        let lang = self.lang();
-        let mut cached = self.inner.settings.write().unwrap_or_else(|e| e.into_inner());
-        self.inner.store.save_settings(&s).map_err(|e| store_error(lang, e))?;
-        *cached = s;
-        Ok(())
+        self.store_settings(s)
     }
 
     pub fn activity(&self) -> Option<Activity> {
@@ -594,32 +673,12 @@ fn store_error(lang: i18n::Lang, e: StoreError) -> EngineError {
     EngineError { code, message, fields: Vec::new() }
 }
 
-/// FR-035: `https://`; `http://` tới loopback, hoặc tới bất kỳ máy nào khi bật `allow_plain_http`.
-fn allowed_base_url(url: &str, allow_plain_http: bool) -> bool {
-    if url.starts_with("https://") {
-        return true;
-    }
-    let Some(rest) = url.strip_prefix("http://") else { return false };
-    if allow_plain_http {
-        return !rest.is_empty();
-    }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    if authority.contains('@') || rest.contains('\\') {
-        return false;
-    }
-    let host = match authority.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or_default(),
-        None => authority.split(':').next().unwrap_or_default(),
-    };
-    host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
-}
-
 fn validate_settings(s: &Settings) -> Vec<FieldError> {
     let mut errs = Vec::new();
     if s.version != 1 {
         errs.push(field("version", "unsupported"));
     }
-    if !s.model.base_url.is_empty() && !allowed_base_url(&s.model.base_url, s.model.allow_plain_http) {
+    if !s.model.base_url.is_empty() && !crate::model::allowed_base_url(&s.model.base_url, s.model.allow_plain_http) {
         errs.push(field("model.base_url", "url"));
     }
     let positive = [
@@ -639,6 +698,17 @@ fn validate_settings(s: &Settings) -> Vec<FieldError> {
         ("hotkeys.record_pause", &s.hotkeys.record_pause),
         ("hotkeys.record_stop", &s.hotkeys.record_stop),
     ];
-    errs.extend(keys.into_iter().filter(|(_, v)| v.trim().is_empty()).map(|(n, _)| field(n, "required")));
+    errs.extend(keys.iter().filter(|(_, v)| v.trim().is_empty()).map(|(n, _)| field(n, "required")));
+    let norm = |k: &str| {
+        let lower = k.to_lowercase();
+        let mut parts: Vec<&str> = lower.split('+').map(str::trim).collect();
+        parts.sort_unstable();
+        parts.join("+")
+    };
+    for (i, (name, key)) in keys.iter().enumerate() {
+        if !key.trim().is_empty() && keys[..i].iter().any(|(_, k)| norm(k) == norm(key)) {
+            errs.push(field(name, "duplicate"));
+        }
+    }
     errs
 }

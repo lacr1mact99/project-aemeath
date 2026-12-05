@@ -89,6 +89,20 @@ Remove-Item Env:TEACH_API_KEY
   (chỉ đọc) để đối chiếu.
 - Nếu báo lỗi chứng chỉ TLS: ghi nguyên văn lỗi. Spike dùng kho chứng chỉ Windows, nên CA nội bộ do IT cài phải
   được nhận. Không tắt kiểm tra chứng chỉ.
+- **Máy công ty không có Rust**: chạy bản Python cùng logic `teach-m0\probe_model.py`. `py teach-m0\probe_model.py`
+  không tham số mở cửa sổ nhập Base URL / tên model / API key (ô ẩn, key không ghi ra đĩa). Dòng lệnh:
+  ```powershell
+  $env:TEACH_API_KEY = "<api key>"
+  py teach-m0\probe_model.py --url "http://<máy chủ>:<cổng>" --model "<tên model>" --allow-plain-http --discover --n 20
+  Remove-Item Env:TEACH_API_KEY
+  ```
+  `--discover` quét các tiền tố kiểu OpenAI (`/v1`, `/api/v1`, `/compatible-mode/v1`, …) rồi đo trên base tìm được
+  (dòng `D: suggested base:`); `--discover-only` chỉ dò.
+- **HTTP 404 ở mọi đường** (`openai=no`): kết nối thông nhưng sai base URL (path/tiền tố/cổng) hoặc máy chủ không
+  nói giao thức OpenAI — kiểm lại `--url` trước khi kết luận FAIL. Máy công ty (2026-12-04): base đúng là
+  `http://<máy chủ model nội bộ>/v1`, thiếu `/v1` ⇒ 404; `/models` 404 là bình thường (server không liệt kê model).
+- **`{"choice": "none"}` là câu trả lời hợp lệ** (contracts/model-protocol.md §giá trị cho phép): bộ ứng viên mẫu
+  cố ý không chứa target nên model trả `none` phần lớn số lần là đúng.
 - Dòng cuối cần ghi lại:
   `0.10: openai=... json_schema=... thinking=... p50_ms=... p95_ms=... ctx=... json_ok=k/20 PASS|FAIL`.
   Đạt khi `json_ok` ≥ 19/20.
@@ -219,4 +233,5 @@ Nếu GPO công ty đặt giá trị này, đó là thông tin quan trọng cho 
 2. Mang file ghi chú về. Trên máy dev, ghi kết quả vào research.md §Kết quả M0 (bảng giống phần máy dev), đánh dấu
    T013b. Đánh dấu T008/T012 khi cổng B có kết quả.
 3. Nếu 0.6a FAIL hoặc 0.10 FAIL: chưa bắt đầu US4/M3. Mở quyết định theo plan D-3 / research R-6 trước.
+   *(2026-12-04: 0.6a/0.6b và 0.10 — cả DeepSeek lẫn GLM — đều đạt.)*
 4. Xoá thư mục `teach-m0` khỏi máy công ty nếu IT yêu cầu.

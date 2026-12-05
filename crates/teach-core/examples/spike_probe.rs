@@ -219,14 +219,16 @@ fn first_json_object(s: &str) -> Option<&str> {
     None
 }
 
-/// Valid = single-line content (after think removal) with integer `choice` in 1..=3.
+/// Valid = single-line content (after think removal) with `choice` in 1..=3 or `"none"`
+/// (contracts/model-protocol.md §giá trị cho phép).
 fn valid_choice(content: &str) -> Result<(), &'static str> {
     let c = strip_think(content);
     let c = c.trim();
     let obj = first_json_object(c).ok_or("no_json")?;
     let v: Value = serde_json::from_str(obj).map_err(|_| "bad_json")?;
-    let n = v.get("choice").and_then(Value::as_i64).ok_or("out_of_range")?;
-    if !(1..=CANDS.len() as i64).contains(&n) {
+    let choice = v.get("choice").ok_or("out_of_range")?;
+    let in_range = choice.as_i64().is_some_and(|n| (1..=CANDS.len() as i64).contains(&n));
+    if !in_range && choice.as_str() != Some("none") {
         return Err("out_of_range");
     }
     if c.contains('\n') {

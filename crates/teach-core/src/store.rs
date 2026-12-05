@@ -157,8 +157,13 @@ impl Store {
 
     /// `%LOCALAPPDATA%\teach\`, theo con trỏ `location.yaml` nếu có (FR-007).
     pub fn open_default() -> Result<Store, StoreError> {
+        Store::open_with_pointer(&Store::default_root()?)
+    }
+
+    /// `%LOCALAPPDATA%\teach\` — nơi luôn chứa con trỏ `location.yaml`.
+    pub fn default_root() -> Result<PathBuf, StoreError> {
         let base = std::env::var_os("LOCALAPPDATA").ok_or_else(|| StoreError::Io("LOCALAPPDATA not set".into()))?;
-        Store::open_with_pointer(&Path::new(&base).join("teach"))
+        Ok(Path::new(&base).join("teach"))
     }
 
     /// `default_root` chứa `location.yaml`; chưa có → dùng chính `default_root`.

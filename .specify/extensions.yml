@@ -1,0 +1,8 @@
+hooks:
+  after_implement:
+    - extension: converge
+      command: speckit.converge
+      description: Assess the codebase against spec, plan and tasks; append remaining unbuilt work to tasks.md
+      prompt: Run converge so any work implement left unbuilt becomes new tasks
+      optional: false
+      enabled: true
