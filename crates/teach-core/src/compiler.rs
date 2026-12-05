@@ -308,6 +308,7 @@ fn new_step(id: u32, intent: String, action: Action, window: WindowMatch) -> Ste
         expect: Vec::new(),
         approval: false,
         repeat_safe: false,
+        double: false,
         skip_if: None,
         warnings: Vec::new(),
     }
@@ -333,6 +334,7 @@ fn build(events: &[Event], lang: Lang) -> Vec<Built> {
     let mut last_window: Option<WindowInfo> = None;
     let mut last_click: Option<(String, [f64; 2])> = None;
     let mut prev_elems: Vec<Selector> = Vec::new();
+    let mut elems_before_last: Vec<Selector> = Vec::new();
     let mut pending_unknown_clip = false;
 
     for e in events {
@@ -357,6 +359,13 @@ fn build(events: &[Event], lang: Lang) -> Vec<Built> {
             EventKind::Scroll { x, y, c, .. } => (c, Action::Scroll, Some((*x, *y))),
             EventKind::Type { c, .. } => (c, Action::Type, None),
             EventKind::Hotkey { c, .. } => (c, Action::Hotkey, None),
+        };
+        let first_click = match &e.kind {
+            EventKind::Click { double: true, .. } if out.last().is_some_and(|b| b.step.action == Action::Click && !b.step.double) => {
+                prev_elems = std::mem::take(&mut elems_before_last);
+                out.pop()
+            }
+            _ => None,
         };
         let Some(window) = e.window.clone().or_else(|| last_window.clone()) else { continue };
         last_window = Some(window.clone());
@@ -389,6 +398,7 @@ fn build(events: &[Event], lang: Lang) -> Vec<Built> {
             .map(|n| short(&n, MAX_LABEL_NAME));
         let wm = window_match(&window);
         let mut step = new_step(out.len() as u32 + 1, String::new(), action, wm);
+        step.double = first_click.is_some();
         let msg = match (&e.kind, action) {
             (EventKind::Type { text, secret, .. }, _) => {
                 let typed = match text.as_deref() {
@@ -423,17 +433,17 @@ fn build(events: &[Event], lang: Lang) -> Vec<Built> {
         let state = states.get(&e.t_ms).filter(|_| !c.uncertain.contains(&Uncertain::State));
         let (expect, elems) = state.map_or_else(Default::default, |s| expect_from_state(s, &window.title, &prev_elems));
         step.expect = expect;
-        prev_elems = elems;
+        elems_before_last = std::mem::replace(&mut prev_elems, elems);
 
         let op = clip.get(&e.t_ms).copied().or_else(|| step.keys.as_deref().and_then(key_op));
-        let shots = c
-            .shot_before
-            .iter()
-            .filter(|_| !c.uncertain.contains(&Uncertain::ShotBefore))
-            .chain(&c.shot_after)
-            .cloned()
+        let (first_shots, first_unknown_clip) = first_click.map_or_else(Default::default, |b| (b.shots, b.unknown_clip));
+        let shots = first_shots
+            .into_iter()
+            .chain(c.shot_before.iter().filter(|_| !c.uncertain.contains(&Uncertain::ShotBefore)).cloned())
+            .chain(c.shot_after.iter().cloned())
             .collect();
-        out.push(Built { step, shots, op, unknown_clip: std::mem::take(&mut pending_unknown_clip) });
+        let unknown_clip = std::mem::take(&mut pending_unknown_clip) || first_unknown_clip;
+        out.push(Built { step, shots, op, unknown_clip });
     }
     out
 }

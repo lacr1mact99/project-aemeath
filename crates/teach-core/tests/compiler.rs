@@ -376,3 +376,22 @@ fn ten_minutes_compiles_within_budget() {
         assert!(took <= Duration::from_secs(10), "{took:?}");
     }
 }
+
+#[test]
+fn double_click_becomes_one_step() {
+    let t = Tmp::new();
+    let w = r#""window":{"title":"Tài liệu","process":"explorer.exe","process_path":"C:\\Windows\\explorer.exe","rect":[0,0,800,600]}"#;
+    let el = r#""element":{"name":"bao-cao.xlsx","role":"ListItem","automation_id":"","class_name":"","path":[],"rect":[100,100,200,20],"is_password":false}"#;
+    let click = |t_ms: u32, double: bool, shot: &str| {
+        format!(r#"{{"t_ms":{t_ms},"kind":"click","button":"left","x":150,"y":110,"double":{double},{w},{el},"ocr_text":null,"shot_before":"{shot}a.png","shot_after":"{shot}b.png"}}"#)
+    };
+    let events = [click(100, false, "0001"), click(300, true, "0002"), click(2000, false, "0003")].join("\n") + "\n";
+    let dir = inline_trace(&t, "20261205-090000", &events);
+    let c = compile(&t.store(), &dir, Lang::Vi).unwrap();
+    let clicks: Vec<&Step> = c.skill.steps.iter().filter(|s| s.action == Action::Click).collect();
+    assert_eq!(clicks.len(), 2, "{:#?}", c.skill.steps);
+    assert!(clicks[0].double && !clicks[1].double);
+    assert_eq!(c.skill.steps.iter().map(|s| s.id).collect::<Vec<_>>(), (1..=c.skill.steps.len() as u32).collect::<Vec<_>>());
+    let back = Skill::from_yaml(&c.skill.to_yaml().unwrap()).unwrap();
+    assert!(back.steps.iter().any(|s| s.double));
+}

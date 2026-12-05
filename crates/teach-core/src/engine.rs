@@ -638,7 +638,7 @@ impl Engine {
         let outcome = recorder::record(&desktop, setup, &forward);
         drop(hooks);
         let outcome = outcome.map_err(|e| self.io_error(e.to_string()))?;
-        self.emit(Event::RecordingState { state: RecordingState::Stopped(outcome.stop_reason), recorded_ms: 0 });
+        self.emit(Event::RecordingState { state: RecordingState::Stopped(outcome.stop_reason), recorded_ms: outcome.recorded_ms });
         match compiler::compile(st, &dir, self.lang()) {
             Ok(c) => Ok(Some(c.skill_name)),
             Err(CompileError::NoSteps) => Ok(None),

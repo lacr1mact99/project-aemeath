@@ -162,6 +162,7 @@ mod recording {
         events: Vec<Event>,
         raw: String,
         notes: Vec<Note>,
+        outcome: recorder::Outcome,
         dir: PathBuf,
     }
 
@@ -177,7 +178,7 @@ mod recording {
         _ = fs::remove_dir_all(&dir);
         let notes = Mutex::new(Vec::new());
         let (tx, rx) = mpsc::channel();
-        std::thread::scope(|s| {
+        let outcome = std::thread::scope(|s| {
             let (dir, notes) = (&dir, &notes);
             let worker = s.spawn(move || {
                 let notify = |n| notes.lock().unwrap().push(n);
@@ -194,12 +195,12 @@ mod recording {
             });
             script(d, &tx);
             tx.send(Msg::Stop).unwrap();
-            worker.join().unwrap();
+            worker.join().unwrap()
         });
         let raw = fs::read_to_string(dir.join("events.jsonl")).unwrap();
         let events = trace::read_events(&dir.join("events.jsonl")).unwrap();
         assert!(trace::read_meta(&dir.join("meta.yaml")).is_ok());
-        Run { events, raw, notes: notes.into_inner().unwrap(), dir }
+        Run { events, raw, notes: notes.into_inner().unwrap(), outcome, dir }
     }
 
     fn types(events: &[Event]) -> Vec<&EventKind> {
@@ -328,6 +329,23 @@ mod recording {
         assert_eq!(xs, (0..20).map(|i| 10 + i * 10).collect::<Vec<_>>());
         let states: Vec<_> = run.events.iter().filter(|e| matches!(&e.kind, EventKind::State { uncertain, .. } if uncertain.contains(&Uncertain::State))).collect();
         assert!(!states.is_empty(), "state cut short by the next queued click is uncertain");
+    }
+
+    #[test]
+    fn recorded_time_excludes_pause() {
+        let d = desktop();
+        let started = std::time::Instant::now();
+        let run = record(&d, |_, tx| {
+            std::thread::sleep(Duration::from_millis(200));
+            tx.send(Msg::Pause).unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+            tx.send(Msg::Resume).unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+        });
+        let wall = started.elapsed().as_millis() as u64;
+        let r = run.outcome.recorded_ms;
+        assert!(r >= 300 && r + 400 <= wall, "recorded={r} wall={wall}");
+        assert!(run.outcome.paused_ms >= 400, "{}", run.outcome.paused_ms);
     }
 
     #[test]

@@ -66,6 +66,7 @@ steps:
 7. Không có trường `status`, `last_confirmed_run` (bản cũ) → trường lạ → lỗi.
 8. `repeat_safe` chỉ được có ở bước `click`, `hotkey`, `type`; `repeat_safe: true` cùng `approval: true` → lỗi
    (phê duyệt luôn thắng, FR-028).
+9. `double: true` (nhấp đúp; compiler đặt khi bản ghi có cặp click `double`) chỉ được có ở bước `click` → lỗi `not_allowed`.
 4. `{{x}}` phải khớp một Input; `{{secret:k}}` chỉ được xuất hiện trong `text`, `k` theo `[a-z0-9_]+`.
 5. `expect`, `skip_if` không chứa `{{secret:...}}` và không dùng `xy_in_window`.
 6. Không có mẫu escape cho `{{` trong v1: chuỗi chứa `{{` không khớp quy tắc 4 → lỗi.

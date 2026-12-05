@@ -138,6 +138,17 @@ fn rule8_repeat_safe() {
 }
 
 #[test]
+fn double_only_on_click() {
+    let mut s = example();
+    s.steps[0].double = true;
+    assert!(has(&s, "steps[0].double", "not_allowed"));
+    let click = s.steps.iter().position(|x| x.action == Action::Click).unwrap();
+    let mut s = example();
+    s.steps[click].double = true;
+    assert!(!s.validate().iter().any(|e| e.field.ends_with(".double")));
+}
+
+#[test]
 fn names() {
     let mut s = example();
     s.name = "Xuat Bao Cao".into();
@@ -223,6 +234,7 @@ fn fingerprint_changes_for_exec_changes() {
         ("expect", Box::new(|s| s.steps[1].expect.clear())),
         ("approval", Box::new(|s| s.steps[1].approval = true)),
         ("repeat_safe", Box::new(|s| s.steps[1].repeat_safe = false)),
+        ("double", Box::new(|s| s.steps[1].double = !s.steps[1].double)),
         ("order", Box::new(|s| s.steps.swap(1, 2))),
         ("orig selector", Box::new(|s| s.steps[1].target.as_mut().unwrap()[0].automation_id = Some("X".into()))),
     ];

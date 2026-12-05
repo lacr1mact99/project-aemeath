@@ -78,6 +78,9 @@ pub struct Step {
     pub approval: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub repeat_safe: bool,
+    /// Nhấp đúp: hai lần bấm trong thời gian nhấp đúp của hệ thống; chỉ ở bước `click`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub double: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skip_if: Option<Condition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -368,6 +371,8 @@ impl Skill {
             expect: &'a [Condition],
             approval: bool,
             repeat_safe: bool,
+            #[serde(skip_serializing_if = "is_false")]
+            double: bool,
             skip_if: &'a Option<Condition>,
         }
         #[derive(Serialize)]
@@ -393,6 +398,7 @@ impl Skill {
                     expect: &s.expect,
                     approval: s.approval,
                     repeat_safe: s.repeat_safe,
+                    double: s.double,
                     skip_if: &s.skip_if,
                 })
                 .collect(),
@@ -526,6 +532,9 @@ impl Skill {
             }
             if s.repeat_safe && s.approval {
                 err(format!("{p}.repeat_safe"), "conflicts_approval");
+            }
+            if s.double && s.action != Click {
+                err(format!("{p}.double"), "not_allowed");
             }
 
             // Quy tắc 4, 6: giữ chỗ trong `text`.

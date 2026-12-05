@@ -78,6 +78,8 @@ pub struct Outcome {
     pub stop_reason: StopReason,
     pub events: usize,
     pub paused_ms: u64,
+    /// Thời gian ghi thực, không tính lúc tạm dừng.
+    pub recorded_ms: u64,
 }
 
 /// Ghi tới khi nhận `Stop`, `RecordStop`, hết 10 phút, đầy đĩa hoặc mất hook. Trả lỗi chỉ khi không tạo được trace.
@@ -110,7 +112,8 @@ pub fn record(desktop: &dyn Desktop, setup: Setup, rx: &Receiver<Msg>) -> io::Re
     };
     (setup.notify)(Note::Recording { recorded_ms: 0 });
     r.run();
-    let outcome = Outcome { stop_reason: r.stop.unwrap_or(StopReason::User), events: r.events, paused_ms: r.paused_ms };
+    let recorded_ms = r.recorded().as_millis() as u64;
+    let outcome = Outcome { stop_reason: r.stop.unwrap_or(StopReason::User), events: r.events, paused_ms: r.paused_ms, recorded_ms };
     let meta = Meta {
         id: setup.id.clone(),
         goal: setup.goal.clone(),
