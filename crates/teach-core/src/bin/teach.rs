@@ -381,13 +381,17 @@ fn exec(engine: &Engine, cli: Cli) -> Result<ExitCode, EngineError> {
                     return Ok(ExitCode::from(1));
                 }
                 let json = serde_json::to_string_pretty(&report).unwrap_or_default();
-                let path = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/eval/last_result.json");
-                if let Err(e) = std::fs::write(path, json + "
+                let repo = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/eval"));
+                let path = if repo.is_dir() { repo.join("last_result.json") } else { std::path::PathBuf::from("last_result.json") };
+                if let Err(e) = std::fs::write(&path, json + "
 ") {
-                    eprintln!("teach: {path}: {e}");
+                    eprintln!("teach: {}: {e}", path.display());
                     return Ok(ExitCode::from(1));
                 }
-                println!("published: {path}");
+                println!("published: {}", path.display());
+                if !repo.is_dir() {
+                    println!("copy it to crates/teach-core/assets/eval/last_result.json in the repo");
+                }
             }
             if !report.passes() {
                 return Ok(ExitCode::from(1));

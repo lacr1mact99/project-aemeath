@@ -98,6 +98,7 @@ Remove-Item Env:TEACH_API_KEY
   ```
   `--discover` quét các tiền tố kiểu OpenAI (`/v1`, `/api/v1`, `/compatible-mode/v1`, …) rồi đo trên base tìm được
   (dòng `D: suggested base:`); `--discover-only` chỉ dò.
+- **`teach eval --publish` (T080) khi chỉ chép `teach.exe` sang máy công ty**: thư mục repo không có ở đó, nên file được ghi vào `last_result.json` ở thư mục hiện tại (lệnh in ra đường dẫn). Mang file này về và chép vào `crates/teach-core/assets/eval/last_result.json` trong repo, rồi chạy `cargo test --test eval_gate` (T082).
 - **HTTP 404 ở mọi đường** (`openai=no`): kết nối thông nhưng sai base URL (path/tiền tố/cổng) hoặc máy chủ không
   nói giao thức OpenAI — kiểm lại `--url` trước khi kết luận FAIL. Máy công ty (2026-12-04): base đúng là
   `http://<máy chủ model nội bộ>/v1`, thiếu `/v1` ⇒ 404; `/models` 404 là bình thường (server không liệt kê model).
