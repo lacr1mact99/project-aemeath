@@ -1,10 +1,17 @@
 //! Bề mặt điều khiển (contracts/control-surface.md): `Engine::call(Command) -> Reply`, sự kiện qua `Receiver<Event>`.
 use crate::eval::{self, Report};
 use crate::i18n::{self, ErrorCode, Msg};
+use crate::compiler::{self, CompileError};
 use crate::model::{Client, ModelError, Purpose};
+use crate::platform::hooks::{self, Hooks};
+use crate::platform::input::Gate;
+use crate::platform::keys::Combo;
+use crate::platform::{SystemDesktop, window};
+use crate::recorder::{self, Note, PauseReason, Warning};
 use crate::secrets::{self, Account};
 use crate::skill::{self, FieldError, Skill, Status};
 use crate::store::{Settings, Store, StoreError};
+use crate::trace::{Screen, StopReason};
 use chrono::{DateTime, Local, TimeDelta};
 use std::collections::HashMap;
 use std::fmt;
@@ -51,6 +58,14 @@ pub enum Command {
     SetDataDir { path: PathBuf },
     /// Chạy bộ câu hỏi mẫu trên luồng worker; tiến độ qua `eval_progress` / `eval_done`.
     RunEval,
+    /// FR-001: `goal` bắt buộc, ≤ 500 ký tự; `busy` khi đang ghi/chạy ở bất kỳ tiến trình nào trong phiên.
+    StartRecording { goal: String },
+    PauseRecording,
+    ResumeRecording,
+    /// Dừng (nếu còn ghi), chờ biên dịch: `Reply::Text(tên skill)` hoặc `Reply::NoSteps`.
+    StopRecording,
+    /// FR-054: xoá thư mục trace gốc của skill, đặt `source_trace: null`, không đổi `status`.
+    DeleteTrace { name: String },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -62,6 +77,7 @@ pub enum Reply {
     Saved { revision: String, status_changed: bool },
     Settings(Box<Settings>),
     Text(String),
+    NoSteps,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -85,6 +101,7 @@ pub enum Activity {
     Recording,
     Running { run_id: String },
     Evaluating,
+    TestingConnection,
 }
 
 pub type PromptId = u64;
@@ -240,6 +257,25 @@ pub enum Event {
     PromptClosed { id: PromptId, reason: CloseReason },
     EvalProgress { done: usize, total: usize },
     EvalDone(Result<Box<Report>, EngineError>),
+    ConnectionTested(Result<(), EngineError>),
+    RecordingState { state: RecordingState, recorded_ms: u64 },
+    RecordingWarning { kind: Warning, t_ms: u64 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordingState {
+    Recording,
+    Paused(PauseReason),
+    Stopped(StopReason),
+}
+
+pub const MAX_GOAL_CHARS: usize = 500;
+
+type RecordingResult = Result<Option<String>, EngineError>;
+
+struct RecordingCtl {
+    tx: Sender<recorder::Msg>,
+    done: Receiver<RecordingResult>,
 }
 
 struct OpenPrompt {
@@ -261,6 +297,7 @@ struct Inner {
     events: Sender<Event>,
     prompts: Mutex<Prompts>,
     activity: Mutex<Option<Activity>>,
+    recording: Mutex<Option<RecordingCtl>>,
 }
 
 #[derive(Clone)]
@@ -328,6 +365,7 @@ impl Engine {
             events: tx,
             prompts: Mutex::default(),
             activity: Mutex::new(None),
+            recording: Mutex::new(None),
         };
         Ok((Engine { inner: Arc::new(inner) }, rx))
     }
@@ -401,12 +439,21 @@ impl Engine {
             }
             Command::TestConnection => {
                 let client = Client::from_settings(&self.settings().model, Purpose::Synthetic).map_err(|e| self.model_error(e))?;
-                client.test_connection().map(|()| Reply::Done).map_err(|e| self.model_error(e))
+                self.start_job(Activity::TestingConnection, move |e| {
+                    let result = client.test_connection().map_err(|err| e.model_error(err));
+                    e.emit(Event::ConnectionTested(result));
+                })
+                .map(|()| Reply::Done)
             }
             Command::SetDataDir { path } => {
                 Store::write_location(&Store::default_root().map_err(se)?, &path).map_err(se)?;
                 Ok(Reply::Done)
             }
+            Command::StartRecording { goal } => self.start_recording(goal).map(|()| Reply::Done),
+            Command::PauseRecording => self.send_recording(recorder::Msg::Pause).map(|()| Reply::Done),
+            Command::ResumeRecording => self.send_recording(recorder::Msg::Resume).map(|()| Reply::Done),
+            Command::StopRecording => self.stop_recording(),
+            Command::DeleteTrace { name } => self.delete_trace(&name).map(|()| Reply::Done).map_err(se),
             Command::RunEval => self
                 .start_job(Activity::Evaluating, |e| {
                     let result = e.run_eval(None).map(Box::new);
@@ -501,6 +548,163 @@ impl Engine {
         let path = dir.join("results").join(eval::result_file_name(&report.model_name, Local::now()));
         self.inner.store.write_text(&path, &json).map_err(|e| store_error(self.lang(), e))?;
         Ok(report)
+    }
+
+    fn start_recording(&self, goal: String) -> Result<(), EngineError> {
+        let goal = goal.trim().to_owned();
+        if goal.is_empty() {
+            return Err(self.invalid(vec![field("goal", "required")]));
+        }
+        if goal.chars().count() > MAX_GOAL_CHARS {
+            return Err(self.invalid(vec![field("goal", "too_long")]));
+        }
+        if !self.inner.store.free_space_ok() {
+            return Err(self.io_error("disk_full".into()));
+        }
+        let (tx, rx) = mpsc::channel();
+        let (done_tx, done) = mpsc::channel();
+        let (ready_tx, ready) = mpsc::sync_channel::<Result<(), String>>(1);
+        self.start_job(Activity::Recording, move |e| {
+            let result = e.record(goal, rx, &ready_tx);
+            if let Ok(Some(name)) = &result {
+                e.after_compile(name);
+            }
+            _ = done_tx.send(result);
+        })?;
+        match ready.recv() {
+            Ok(Ok(())) => {
+                *lock(&self.inner.recording) = Some(RecordingCtl { tx, done });
+                Ok(())
+            }
+            Ok(Err(detail)) => Err(self.io_error(detail)),
+            Err(_) => Err(self.io_error("recorder_exited".into())),
+        }
+    }
+
+    /// Luồng worker: hook + desktop + recorder, rồi biên dịch. `ready` nhận kết quả khởi động.
+    // ponytail: mỗi lần ghi khởi động hook riêng; runner (T085) sẽ cần hook sống suốt lần chạy — gom về một chủ khi đó.
+    fn record(&self, goal: String, rx: Receiver<recorder::Msg>, ready: &mpsc::SyncSender<Result<(), String>>) -> RecordingResult {
+        let st = &self.inner.store;
+        let gate = Arc::new(Gate::system());
+        let desktop = match SystemDesktop::new(Arc::clone(&gate)) {
+            Ok(d) => d,
+            Err(e) => {
+                _ = ready.send(Err(e.to_string()));
+                return Ok(None);
+            }
+        };
+        let h = self.settings().hotkeys;
+        let (hooks, signals) = match Hooks::start(gate, hooks::bindings_from(&h.emergency_stop, &h.record_pause, &h.record_stop)) {
+            Ok(x) => x,
+            Err(e) => {
+                _ = ready.send(Err(format!("hooks: {e:?}")));
+                return Ok(None);
+            }
+        };
+        hooks.set_watching(true);
+        let forward = {
+            let (fwd_tx, fwd_rx) = mpsc::channel::<recorder::Msg>();
+            let inbox = rx;
+            let to_recorder = fwd_tx.clone();
+            thread::spawn(move || {
+                while let Ok(s) = signals.recv() {
+                    if to_recorder.send(recorder::Msg::Signal(s)).is_err() {
+                        break;
+                    }
+                }
+            });
+            thread::spawn(move || {
+                while let Ok(m) = inbox.recv() {
+                    if fwd_tx.send(m).is_err() {
+                        break;
+                    }
+                }
+            });
+            fwd_rx
+        };
+        let id = Local::now().format("%Y%m%d-%H%M%S-%3f").to_string();
+        let dir = st.trace_dir(&id);
+        let (width, height, scale) = window::screen();
+        let free = || st.free_space_ok();
+        let notify = |n: Note| {
+            self.emit(match n {
+                Note::Recording { recorded_ms } => Event::RecordingState { state: RecordingState::Recording, recorded_ms },
+                Note::Paused { reason, recorded_ms } => Event::RecordingState { state: RecordingState::Paused(reason), recorded_ms },
+                Note::Warning { kind, t_ms } => Event::RecordingWarning { kind, t_ms },
+            })
+        };
+        _ = ready.send(Ok(()));
+        let setup = recorder::Setup { dir: dir.clone(), id, goal, screen: Screen { width, height, scale }, free_space_ok: &free, notify: &notify, ignore_windows: window::console_windows() };
+        let outcome = recorder::record(&desktop, setup, &forward);
+        drop(hooks);
+        let outcome = outcome.map_err(|e| self.io_error(e.to_string()))?;
+        self.emit(Event::RecordingState { state: RecordingState::Stopped(outcome.stop_reason), recorded_ms: 0 });
+        match compiler::compile(st, &dir, self.lang()) {
+            Ok(c) => Ok(Some(c.skill_name)),
+            Err(CompileError::NoSteps) => Ok(None),
+            Err(CompileError::Store(e)) => Err(store_error(self.lang(), e)),
+            Err(CompileError::Trace(m)) => Err(self.io_error(m)),
+            Err(CompileError::Invalid(fields)) => Err(self.invalid(fields)),
+        }
+    }
+
+    /// Sau khi có skill nháp: gắn nhãn nền bằng model (FR-011, T092) và hỏi xoá trace gốc (FR-054). Cả hai chạy
+    /// ngoài luồng worker; không trả lời / không ai nhận → giữ trace.
+    fn after_compile(&self, name: &str) {
+        let e = self.clone();
+        let label_name = name.to_owned();
+        thread::spawn(move || {
+            if let Ok(client) = Client::from_settings(&e.settings().model, Purpose::UiData) {
+                _ = compiler::label_steps(&e.inner.store, &label_name, &client, e.lang(), compiler::LABEL_BUDGET);
+            }
+        });
+        let e = self.clone();
+        let name = name.to_owned();
+        thread::spawn(move || {
+            let outcome = e.ask(PromptKind::TraceCleanup, serde_json::json!({ "skill": name }), None, None);
+            if outcome == PromptOutcome::Answered(Choice::Delete) {
+                _ = e.delete_trace(&name);
+            }
+        });
+    }
+
+    fn send_recording(&self, msg: recorder::Msg) -> Result<(), EngineError> {
+        let ctl = lock(&self.inner.recording);
+        match ctl.as_ref() {
+            Some(c) if self.activity() == Some(Activity::Recording) => c.tx.send(msg).map_err(|_| self.error(ErrorCode::Invalid)),
+            _ => Err(self.error(ErrorCode::Invalid)),
+        }
+    }
+
+    fn stop_recording(&self) -> Result<Reply, EngineError> {
+        let ctl = lock(&self.inner.recording).take().ok_or_else(|| self.error(ErrorCode::Invalid))?;
+        _ = ctl.tx.send(recorder::Msg::Stop);
+        match ctl.done.recv() {
+            Ok(Ok(Some(name))) => Ok(Reply::Text(name)),
+            Ok(Ok(None)) => Ok(Reply::NoSteps),
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err(self.io_error("recorder_exited".into())),
+        }
+    }
+
+    fn delete_trace(&self, name: &str) -> Result<(), StoreError> {
+        let st = &self.inner.store;
+        let (skill, _) = st.load_skill(name)?;
+        let Some(trace) = skill.source_trace else { return Ok(()) };
+        match fs::remove_dir_all(st.trace_dir(&trace)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(StoreError::Io(e.to_string())),
+        }
+        st.update_skill(name, |s| {
+            s.source_trace = None;
+            Ok::<(), ()>(())
+        })
+        .map(|_| ())
+        .map_err(|e| match e {
+            crate::store::UpdateError::Store(e) => e,
+            crate::store::UpdateError::Apply(()) => StoreError::Io("unreachable".into()),
+        })
     }
 
     fn store_settings(&self, s: Settings) -> Result<(), EngineError> {
@@ -698,15 +902,13 @@ fn validate_settings(s: &Settings) -> Vec<FieldError> {
         ("hotkeys.record_pause", &s.hotkeys.record_pause),
         ("hotkeys.record_stop", &s.hotkeys.record_stop),
     ];
-    errs.extend(keys.iter().filter(|(_, v)| v.trim().is_empty()).map(|(n, _)| field(n, "required")));
-    let norm = |k: &str| {
-        let lower = k.to_lowercase();
-        let mut parts: Vec<&str> = lower.split('+').map(str::trim).collect();
-        parts.sort_unstable();
-        parts.join("+")
-    };
+    let parsed: Vec<Option<Combo>> = keys.iter().map(|(_, v)| Combo::parse(v)).collect();
     for (i, (name, key)) in keys.iter().enumerate() {
-        if !key.trim().is_empty() && keys[..i].iter().any(|(_, k)| norm(k) == norm(key)) {
+        if key.trim().is_empty() {
+            errs.push(field(name, "required"));
+        } else if parsed[i].is_none() {
+            errs.push(field(name, "hotkey"));
+        } else if parsed[..i].contains(&parsed[i]) {
             errs.push(field(name, "duplicate"));
         }
     }

@@ -128,3 +128,13 @@ fn duplicate_hotkeys_are_rejected() {
     assert_eq!(err.code, ErrorCode::Invalid);
     assert_eq!(err.fields.iter().map(|f| (f.field.as_str(), f.code)).collect::<Vec<_>>(), [("hotkeys.record_stop", "duplicate")]);
 }
+
+#[test]
+fn test_connection_reports_configuration_errors_at_once() {
+    let t = Tmp::new();
+    let e = engine(&t);
+    let err = e.call(Command::TestConnection).unwrap_err();
+    assert_eq!(err.code, ErrorCode::Model);
+    assert!(err.message.contains("model_not_configured"));
+    assert_eq!(e.activity(), None);
+}

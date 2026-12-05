@@ -1,16 +1,18 @@
 use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use teach_core::engine::{Choice, Command, Engine, EngineError, Event, Reply, Secret, UserPrompt};
+use teach_core::engine::{Choice, Command, Engine, EngineError, Event, PromptKind, RecordingState, Reply, Secret, UserPrompt};
 use teach_core::eval::Report;
 use teach_core::i18n::Lang;
 use teach_core::model::parse::{self, Kind};
 use teach_core::model::prompt::{self, Question};
 use teach_core::model::redact::Redactor;
 use teach_core::model::{Client, Purpose, Thinking};
+use teach_core::recorder::{PauseReason, Warning};
 use teach_core::skill::Status;
 use teach_core::store::Store;
+use teach_core::trace::StopReason;
 use windows::Win32::System::Console::{
     CONSOLE_MODE, ENABLE_ECHO_INPUT, GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE, SetConsoleMode,
 };
@@ -279,13 +281,78 @@ fn print_prompt(lang: Lang, p: &UserPrompt) {
     _ = io::stderr().flush();
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum UiNote {
+    RecordingStopped,
+    TraceCleanupDone,
+}
+
+fn print_recording(lang: Lang, state: RecordingState, recorded_ms: u64) {
+    let secs = recorded_ms / 1000;
+    match state {
+        RecordingState::Recording => eprintln!("● {} ({secs}s)", t(lang, "Đang ghi", "Recording")),
+        RecordingState::Paused(PauseReason::User) => eprintln!("‖ {} ({secs}s)", t(lang, "Tạm dừng", "Paused")),
+        RecordingState::Paused(PauseReason::SessionLocked) => {
+            eprintln!("‖ {} ({secs}s)", t(lang, "Tạm dừng: phiên bị khoá / màn hình bảo mật", "Paused: session locked / secure desktop"))
+        }
+        RecordingState::Stopped(reason) => {
+            let why = match reason {
+                StopReason::User => t(lang, "theo yêu cầu", "by request"),
+                StopReason::TimeLimit => t(lang, "đủ 10 phút", "10-minute limit"),
+                StopReason::DiskFull => t(lang, "ổ đĩa sắp đầy", "disk almost full"),
+                StopReason::InputGuardLost => t(lang, "mất theo dõi bàn phím/chuột", "lost the keyboard/mouse hook"),
+            };
+            eprintln!("■ {}: {why}", t(lang, "Đã dừng ghi", "Recording stopped"));
+        }
+    }
+}
+
+fn print_warning(lang: Lang, kind: Warning, t_ms: u64) {
+    let text = match kind {
+        Warning::CoordinatesOnly => t(lang, "chỉ ghi được vị trí bấm (không đọc được tên phần tử)", "only the click position was recorded (no element name)"),
+        Warning::TextNotRecorded => t(lang, "ô bí mật hoặc không xác định: không ghi chữ đã gõ", "secret or unknown field: typed text not recorded"),
+        Warning::TargetElevated => t(lang, "ứng dụng chạy quyền Administrator: không ghi thao tác trên nó", "app runs as Administrator: actions on it are not recorded"),
+    };
+    eprintln!("  ! {:>4}s {text}", t_ms / 1000);
+}
+
+/// `trace_cleanup` (FR-054): hỏi y/N; không phải console / stdin đóng → giữ.
+fn answer_trace_cleanup(engine: &Engine, lang: Lang, p: &UserPrompt, interactive: bool) {
+    let delete = interactive && {
+        eprint!("{} [y/N]: ", t(lang, "Xoá bản ghi gốc ngay?", "Delete the original recording now?"));
+        _ = io::stderr().flush();
+        read_line().is_some_and(|l| matches!(l.trim().to_lowercase().as_str(), "y" | "yes" | "c" | "có"))
+    };
+    let choice = if delete { Choice::Delete } else { Choice::Keep };
+    _ = engine.call(Command::AnswerPrompt { id: p.id, choice });
+}
+
 /// FR-050: stdin không phải console hoặc đã đóng → không bao giờ đồng ý, báo `no_responder` cho lõi.
-fn console_responder(engine: Engine, events: Receiver<Event>) -> thread::JoinHandle<()> {
+fn console_responder(engine: Engine, events: Receiver<Event>, ui: Sender<UiNote>) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         let lang = engine.settings().language;
         let interactive = stdin_is_console();
         for ev in events {
-            let Event::Prompt(p) = ev else { continue };
+            let p = match ev {
+                Event::Prompt(p) => p,
+                Event::RecordingState { state, recorded_ms } => {
+                    print_recording(lang, state, recorded_ms);
+                    if matches!(state, RecordingState::Stopped(_)) {
+                        _ = ui.send(UiNote::RecordingStopped);
+                    }
+                    continue;
+                }
+                Event::RecordingWarning { kind, t_ms } => {
+                    print_warning(lang, kind, t_ms);
+                    continue;
+                }
+                _ => continue,
+            };
+            if p.kind == PromptKind::TraceCleanup {
+                answer_trace_cleanup(&engine, lang, &p, interactive);
+                _ = ui.send(UiNote::TraceCleanupDone);
+                continue;
+            }
             if !interactive {
                 engine.no_responder(p.id);
                 continue;
@@ -315,9 +382,32 @@ fn status_code(s: Option<Status>) -> &'static str {
     }
 }
 
-fn exec(engine: &Engine, cli: Cli) -> Result<ExitCode, EngineError> {
+fn exec(engine: &Engine, cli: Cli, ui: &Receiver<UiNote>) -> Result<ExitCode, EngineError> {
     let lang = engine.settings().language;
     match cli {
+        Cli::Record { goal } => {
+            let h = engine.settings().hotkeys;
+            engine.call(Command::StartRecording { goal })?;
+            eprintln!(
+                "{} {} · {} {}",
+                h.record_pause,
+                t(lang, "tạm dừng/tiếp tục", "pause/resume"),
+                h.record_stop,
+                t(lang, "dừng và tạo skill", "stop and build the skill")
+            );
+            while ui.recv().is_ok_and(|n| n != UiNote::RecordingStopped) {}
+            return match engine.call(Command::StopRecording)? {
+                Reply::Text(name) => {
+                    while ui.recv().is_ok_and(|n| n != UiNote::TraceCleanupDone) {}
+                    println!("{name}");
+                    Ok(ExitCode::SUCCESS)
+                }
+                _ => {
+                    eprintln!("{}", t(lang, "Không có bước nào — không tạo skill.", "No steps — no skill was created."));
+                    Ok(ExitCode::from(3))
+                }
+            };
+        }
         Cli::SkillList => {
             if let Reply::Skills(list) = engine.call(Command::ListSkills)? {
                 for s in list {
@@ -509,8 +599,9 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let _responder = console_responder(engine.clone(), events);
-    match exec(&engine, cli) {
+    let (ui_tx, ui) = mpsc::channel();
+    let _responder = console_responder(engine.clone(), events, ui_tx);
+    match exec(&engine, cli, &ui) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("teach: {}", e.message);

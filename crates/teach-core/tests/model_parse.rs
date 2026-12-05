@@ -152,3 +152,20 @@ fn oversized_question_is_trimmed_or_not_sent() {
     assert_eq!(ask(&client(&srv.base_url, 5000), &q).0, Ok(Outcome::NoRoom));
     assert!(srv.requests().is_empty());
 }
+
+#[test]
+fn json_schema_is_sent_only_when_enabled_and_answer_is_still_parsed() {
+    let srv = FakeModel::start(vec![Resp::Content("{\"choice\": 2}".into()), Resp::Content("{\"choice\": 9}".into()), Resp::Content("{\"choice\": 1}".into())]);
+    let (r, _) = ask(&client(&srv.base_url, 5000), &pick(3));
+    assert_eq!(r.unwrap(), Outcome::Answer(Answer::Choice(2)));
+    let (r, logs) = ask(&client(&srv.base_url, 5000).with_json_schema(true), &pick(3));
+    assert_eq!(r.unwrap(), Outcome::Answer(Answer::Choice(1)), "out-of-range answer is re-asked even with a schema");
+    assert_eq!(logs.len(), 2);
+    let reqs = srv.requests();
+    assert!(reqs[0].json().get("response_format").is_none());
+    for req in &reqs[1..] {
+        let rf = &req.json()["response_format"];
+        assert_eq!(rf["type"], "json_schema");
+        assert_eq!(rf["json_schema"]["schema"]["properties"]["choice"]["anyOf"][0]["maximum"], 3);
+    }
+}

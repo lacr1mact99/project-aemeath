@@ -52,6 +52,33 @@ pub fn find(process: &str, title_contains: Option<&str>) -> FindResult {
     select(all_windows(), process, title_contains)
 }
 
+/// Màn hình chính: `(rộng, cao)` pixel vật lý và tỉ lệ DPI hệ thống (1.0 = 96 dpi).
+pub fn screen() -> (u32, u32, f64) {
+    use windows::Win32::UI::HiDpi::GetDpiForSystem;
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+    // SAFETY: chỉ đọc thông số hệ thống.
+    let (w, h, dpi) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), GetDpiForSystem()) };
+    (w.max(0) as u32, h.max(0) as u32, f64::from(dpi.max(1)) / 96.0)
+}
+
+/// Cửa sổ console của tiến trình và cửa sổ gốc sở hữu nó (Windows Terminal), nếu có.
+pub fn console_windows() -> Vec<isize> {
+    use windows::Win32::System::Console::GetConsoleWindow;
+    use windows::Win32::UI::WindowsAndMessaging::{GA_ROOTOWNER, GetAncestor};
+    // SAFETY: chỉ đọc handle cửa sổ.
+    let console = unsafe { GetConsoleWindow() };
+    if console.is_invalid() {
+        return Vec::new();
+    }
+    // SAFETY: như trên.
+    let root = unsafe { GetAncestor(console, GA_ROOTOWNER) };
+    let mut out = vec![console.0 as isize];
+    if !root.is_invalid() && root != console {
+        out.push(root.0 as isize);
+    }
+    out
+}
+
 pub fn foreground() -> Option<WindowInfo> {
     let h = unsafe { GetForegroundWindow() };
     (!h.is_invalid()).then(|| info(h)).flatten()
@@ -103,6 +130,10 @@ fn frame_rect(h: HWND) -> Option<RECT> {
         }
     }
     Some(r)
+}
+
+pub fn info_of(hwnd: isize) -> Option<WindowInfo> {
+    info(HWND(hwnd as *mut _))
 }
 
 fn info(h: HWND) -> Option<WindowInfo> {

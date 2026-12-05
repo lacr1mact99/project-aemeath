@@ -1,6 +1,7 @@
 pub mod capture;
 pub mod hooks;
 pub mod input;
+pub mod keys;
 pub mod ocr;
 pub mod system;
 pub mod uia;
@@ -73,6 +74,8 @@ pub trait Desktop {
 
     fn find_window(&self, process: &str, title_contains: Option<&str>) -> FindResult;
     fn foreground(&self) -> Option<WindowInfo>;
+    /// Visible top-level window `hwnd`, or `None` when it is gone or hidden.
+    fn window_info(&self, hwnd: isize) -> Option<WindowInfo>;
     fn bring_to_foreground(&self, hwnd: isize) -> Result<(), String>;
     fn launch(&self, path: &str, args: &[String]) -> Result<u32, String>;
     fn is_elevated(&self, hwnd: isize) -> bool;

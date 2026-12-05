@@ -1,4 +1,5 @@
 //! FakeDesktop (T027).
+#![allow(dead_code)]
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -44,6 +45,8 @@ struct State {
     effects: Vec<Effect>,
     launches: Vec<(String, Vec<String>)>,
     captures: Vec<(isize, PathBuf)>,
+    capture_masks: Vec<Vec<Rect>>,
+    delay: Duration,
     foreground_requests: Vec<isize>,
 }
 
@@ -71,6 +74,8 @@ impl Default for FakeDesktop {
                 effects: Vec::new(),
                 launches: Vec::new(),
                 captures: Vec::new(),
+                capture_masks: Vec::new(),
+                delay: Duration::ZERO,
                 foreground_requests: Vec::new(),
             }),
         }
@@ -137,6 +142,23 @@ impl FakeDesktop {
         self.state().captures.clone()
     }
 
+    /// Masks passed to each capture, in capture order.
+    pub fn capture_masks(&self) -> Vec<Vec<Rect>> {
+        self.state().capture_masks.clone()
+    }
+
+    /// Delay added to every UIA lookup and capture (slow target).
+    pub fn set_delay(&self, delay: Duration) {
+        self.state().delay = delay;
+    }
+
+    fn pause(&self) {
+        let d = self.state().delay;
+        if !d.is_zero() {
+            std::thread::sleep(d);
+        }
+    }
+
     pub fn foreground_requests(&self) -> Vec<isize> {
         self.state().foreground_requests.clone()
     }
@@ -168,6 +190,7 @@ impl Desktop for FakeDesktop {
     }
 
     fn element_at(&self, x: i32, y: i32) -> Result<ElementRef, UiaError> {
+        self.pause();
         let s = self.state();
         s.elements
             .iter()
@@ -179,6 +202,7 @@ impl Desktop for FakeDesktop {
     }
 
     fn focused_element(&self) -> Result<ElementRef, UiaError> {
+        self.pause();
         self.state().focused.map(ElementRef::new).ok_or_else(|| UiaError::Failed("no_focus".into()))
     }
 
@@ -246,6 +270,10 @@ impl Desktop for FakeDesktop {
         s.windows.iter().find(|w| Some(w.hwnd) == s.foreground).cloned()
     }
 
+    fn window_info(&self, hwnd: isize) -> Option<WindowInfo> {
+        self.state().windows.iter().find(|w| w.hwnd == hwnd).cloned()
+    }
+
     fn bring_to_foreground(&self, hwnd: isize) -> Result<(), String> {
         let activate = || {
             let mut s = self.state();
@@ -279,9 +307,12 @@ impl Desktop for FakeDesktop {
         self.state().elevated.contains(&hwnd)
     }
 
-    fn capture(&self, hwnd: isize, _masks: &[Rect], out: &Path) -> Result<(u32, u32), String> {
+    fn capture(&self, hwnd: isize, masks: &[Rect], out: &Path) -> Result<(u32, u32), String> {
+        self.pause();
         image::RgbaImage::new(1, 1).save(out).map_err(|e| e.to_string())?;
-        self.state().captures.push((hwnd, out.to_path_buf()));
+        let mut s = self.state();
+        s.captures.push((hwnd, out.to_path_buf()));
+        s.capture_masks.push(masks.to_vec());
         Ok((1, 1))
     }
 

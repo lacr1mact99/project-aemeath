@@ -65,6 +65,22 @@ pub fn retry_message(kind: Kind, err: ParseError) -> String {
     format!("Invalid answer ({}). Reply with exactly one line of JSON, for example {}.", err.code(), kind.example())
 }
 
+/// `response_format` cho `model.use_json_schema`; `options` = số ứng viên / phần tử đã gửi.
+pub fn response_format(kind: Kind, options: usize) -> serde_json::Value {
+    let index = serde_json::json!({"type": "integer", "minimum": 1, "maximum": options.max(1)});
+    let (name, properties, required) = match kind {
+        Kind::PickElement => ("pick_element", serde_json::json!({"choice": {"anyOf": [index, {"type": "string", "enum": ["none"]}]}}), vec!["choice"]),
+        Kind::Diagnose => (
+            "diagnose",
+            serde_json::json!({"action": {"type": "string", "enum": ["wait", "retry", "dismiss", "ask_user"]}, "choice": {"anyOf": [index, {"type": "null"}]}}),
+            vec!["action", "choice"],
+        ),
+        Kind::LabelStep => ("label_step", serde_json::json!({"intent": {"type": "string"}}), vec!["intent"]),
+    };
+    serde_json::json!({"type": "json_schema", "json_schema": {"name": name, "strict": true, "schema": {
+        "type": "object", "properties": properties, "required": required, "additionalProperties": false}}})
+}
+
 pub fn tokens(messages: &[Message]) -> usize {
     messages.iter().map(|m| m.content.chars().count()).sum::<usize>().div_ceil(4)
 }

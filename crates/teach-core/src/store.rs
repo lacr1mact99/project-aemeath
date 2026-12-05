@@ -420,6 +420,8 @@ pub struct ModelSettings {
     pub timeout_seconds: u32,
     pub data_notice_accepted: bool,
     pub allow_plain_http: bool,
+    /// Ẩn: gửi `response_format: json_schema` (contracts/model-protocol.md §Giao thức). Bước phân tích vẫn chạy.
+    pub use_json_schema: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -465,7 +467,7 @@ impl Default for Settings {
 
 impl Default for ModelSettings {
     fn default() -> Self {
-        ModelSettings { base_url: String::new(), name: String::new(), timeout_seconds: 30, data_notice_accepted: false, allow_plain_http: false }
+        ModelSettings { base_url: String::new(), name: String::new(), timeout_seconds: 30, data_notice_accepted: false, allow_plain_http: false, use_json_schema: false }
     }
 }
 

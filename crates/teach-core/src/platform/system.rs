@@ -7,8 +7,6 @@ use windows::Win32::Foundation::POINT;
 use windows::Win32::System::RemoteDesktop::{
     WTS_SESSIONSTATE_LOCK, WTSFreeMemory, WTSINFOEXW, WTSQuerySessionInformationW, WTSSessionInfoEx,
 };
-use windows::Win32::System::SystemInformation::GetTickCount;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 use windows::core::PWSTR;
 
@@ -113,6 +111,10 @@ impl Desktop for SystemDesktop {
         window::foreground()
     }
 
+    fn window_info(&self, hwnd: isize) -> Option<WindowInfo> {
+        window::info_of(hwnd)
+    }
+
     fn bring_to_foreground(&self, hwnd: isize) -> Result<(), String> {
         let mut cursor = POINT::default();
         unsafe { GetCursorPos(&mut cursor) }.map_err(|e| e.to_string())?;
@@ -155,10 +157,6 @@ impl Desktop for SystemDesktop {
     }
 
     fn idle(&self) -> Duration {
-        let mut info = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
-        if !unsafe { GetLastInputInfo(&mut info) }.as_bool() {
-            return Duration::ZERO;
-        }
-        Duration::from_millis(u64::from(unsafe { GetTickCount() }.wrapping_sub(info.dwTime)))
+        super::hooks::idle_for()
     }
 }

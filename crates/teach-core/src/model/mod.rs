@@ -1,6 +1,7 @@
 //! Mô-đun model duy nhất (contracts/model-protocol.md): HTTP kiểu OpenAI, vòng hỏi lại một lần, log `model_call`.
 pub mod parse;
 pub mod prompt;
+pub mod proxy;
 pub mod redact;
 
 use crate::secrets::{self, Account};
@@ -64,6 +65,16 @@ impl fmt::Display for ModelError {
 }
 
 /// FR-035: `https://`; `http://` tới loopback, hoặc tới máy bất kỳ khi `allow_plain_http`. Không nhận thông tin đăng nhập trong URL.
+fn url_host(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    };
+    (!host.is_empty()).then_some(host)
+}
+
 pub fn allowed_base_url(url: &str, allow_plain_http: bool) -> bool {
     let (rest, plain) = match (url.strip_prefix("https://"), url.strip_prefix("http://")) {
         (Some(r), _) => (r, false),
@@ -77,10 +88,7 @@ pub fn allowed_base_url(url: &str, allow_plain_http: bool) -> bool {
     if !plain || allow_plain_http {
         return true;
     }
-    let host = match authority.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or_default(),
-        None => authority.split(':').next().unwrap_or_default(),
-    };
+    let host = url_host(url).unwrap_or_default();
     host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
@@ -146,6 +154,7 @@ pub struct Client {
     agent: Agent,
     endpoint: Endpoint,
     api_key: String,
+    json_schema: bool,
 }
 
 impl fmt::Debug for Client {
@@ -165,15 +174,18 @@ impl Client {
         if api_key.is_empty() {
             return Err(ModelError::NoApiKey);
         }
-        // ponytail: proxy chỉ lấy từ biến môi trường (HTTPS_PROXY/ALL_PROXY); máy công ty đo ProxyEnable=0. Đọc proxy WinINET nếu IT bật proxy hệ thống.
+        let proxy = Proxy::try_from_env().or_else(|| {
+            let host = url_host(&endpoint.base_url)?;
+            proxy::SystemProxy::read().for_host(host).and_then(|u| Proxy::new(&u).ok())
+        });
         let config = Agent::config_builder()
             .tls_config(TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build())
-            .proxy(Proxy::try_from_env())
+            .proxy(proxy)
             .http_status_as_error(false)
             .max_redirects(0)
             .timeout_global(Some(endpoint.timeout))
             .build();
-        Ok(Client { agent: Agent::new_with_config(config), endpoint, api_key })
+        Ok(Client { agent: Agent::new_with_config(config), endpoint, api_key, json_schema: false })
     }
 
     /// Từ cài đặt + API key trong Credential Manager. Kiểm thông báo dữ liệu trước khi đọc khoá.
@@ -191,7 +203,11 @@ impl Client {
             timeout: Duration::from_secs(u64::from(s.timeout_seconds.max(1))),
             allow_plain_http: s.allow_plain_http,
         };
-        Client::new(endpoint, key)
+        Ok(Client::new(endpoint, key)?.with_json_schema(s.use_json_schema))
+    }
+
+    pub fn with_json_schema(self, on: bool) -> Client {
+        Client { json_schema: on, ..self }
     }
 
     pub fn model_name(&self) -> &str {
@@ -264,7 +280,8 @@ impl Client {
                 ms: 0,
                 error: None,
             };
-            let reply = match self.send(&messages, None) {
+            let format = self.json_schema.then(|| prompt::response_format(built.kind, built.options));
+            let reply = match self.send(&messages, format) {
                 Ok(r) => r,
                 Err(e) => {
                     entry.error = Some(e.code());
