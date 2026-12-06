@@ -4,6 +4,9 @@ targets = ["x86_64-pc-windows-msvc"]
 [advisories]
 version = 2
 yanked = "deny"
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained (no fix); croner =5.0.1 depends on it; migrate scheduler to jiff when croner allows" },
+]
 
 [licenses]
 version = 2
