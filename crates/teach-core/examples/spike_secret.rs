@@ -138,8 +138,5 @@ fn main() {
     let left = enumerate();
     println!("after cleanup (should be empty of ours): {left:?}");
     let pass = roundtrip_ok && (persist == 2 || persist == 3);
-    println!(
-        "0.9: {} persist={persist} method={method}",
-        if pass { "PASS" } else { "FAIL" }
-    );
+    println!("0.9: {} persist={persist} method={method}", if pass { "PASS" } else { "FAIL" });
 }

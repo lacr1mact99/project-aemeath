@@ -37,9 +37,8 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR};
 
-const LABELS: [&str; 10] = [
-    "Lưu", "Gửi", "Xoá", "Huỷ", "Đóng", "Mở tệp", "Xác nhận", "Thanh toán", "Đặt hàng", "Tìm kiếm",
-];
+const LABELS: [&str; 10] =
+    ["Lưu", "Gửi", "Xoá", "Huỷ", "Đóng", "Mở tệp", "Xác nhận", "Thanh toán", "Đặt hàng", "Tìm kiếm"];
 
 fn w(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
@@ -72,8 +71,7 @@ fn gate_a() -> Option<(OcrEngine, String)> {
     println!("== 0.6a: OcrEngine from unpackaged exe ==");
     match OcrEngine::AvailableRecognizerLanguages() {
         Ok(v) => {
-            let tags: Vec<String> =
-                v.into_iter().filter_map(|l| l.LanguageTag().ok()).map(|t| t.to_string()).collect();
+            let tags: Vec<String> = v.into_iter().filter_map(|l| l.LanguageTag().ok()).map(|t| t.to_string()).collect();
             println!("AvailableRecognizerLanguages = {tags:?}");
         }
         Err(e) => println!("AvailableRecognizerLanguages error: {}", hr(&e)),
@@ -103,11 +101,7 @@ fn gate_a() -> Option<(OcrEngine, String)> {
     }
     match OcrEngine::TryCreateFromUserProfileLanguages() {
         Ok(e) => {
-            let tag = e
-                .RecognizerLanguage()
-                .and_then(|l| l.LanguageTag())
-                .map(|t| t.to_string())
-                .unwrap_or_default();
+            let tag = e.RecognizerLanguage().and_then(|l| l.LanguageTag()).map(|t| t.to_string()).unwrap_or_default();
             println!("TryCreateFromUserProfileLanguages -> engine ({tag})");
             engine.get_or_insert((e, tag));
         }
@@ -242,8 +236,7 @@ fn capture(hwnd: HWND, cw: i32, ch: i32) -> Vec<u8> {
             ..Default::default()
         };
         let mut bits: *mut c_void = std::ptr::null_mut();
-        let bmp = CreateDIBSection(Some(wdc), &bi, DIB_RGB_COLORS, &mut bits, None, 0)
-            .expect("CreateDIBSection");
+        let bmp = CreateDIBSection(Some(wdc), &bi, DIB_RGB_COLORS, &mut bits, None, 0).expect("CreateDIBSection");
         let old = SelectObject(mdc, bmp.into());
         BitBlt(mdc, 0, 0, cw, ch, Some(wdc), 0, 0, SRCCOPY).expect("BitBlt");
         let mut buf = std::slice::from_raw_parts(bits as *const u8, (cw * ch * 4) as usize).to_vec();

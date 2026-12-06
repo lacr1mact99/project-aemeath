@@ -28,7 +28,9 @@ impl SystemProxy {
         let server = self.server.trim();
         let entry = if server.contains('=') {
             let pick = |scheme: &str| {
-                server.split(';').find_map(|e| e.trim().strip_prefix(scheme).and_then(|v| v.strip_prefix('=')).map(str::trim))
+                server
+                    .split(';')
+                    .find_map(|e| e.trim().strip_prefix(scheme).and_then(|v| v.strip_prefix('=')).map(str::trim))
             };
             pick("https").or_else(|| pick("http"))?
         } else {
@@ -50,7 +52,8 @@ impl SystemProxy {
 }
 
 fn is_loopback(host: &str) -> bool {
-    host.eq_ignore_ascii_case("localhost") || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    host.eq_ignore_ascii_case("localhost")
+        || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 fn glob(pattern: &str, text: &str) -> bool {
@@ -78,7 +81,15 @@ fn read_dword(name: &str) -> Option<u32> {
     let mut size = 4u32;
     // SAFETY: bộ đệm là biến cục bộ 4 byte, `size` khớp.
     let r = unsafe {
-        RegGetValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(value_name.as_ptr()), RRF_RT_REG_DWORD, None, Some((&raw mut value).cast()), Some(&mut size))
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(value_name.as_ptr()),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut value).cast()),
+            Some(&mut size),
+        )
     };
     r.is_ok().then_some(value)
 }
@@ -87,11 +98,31 @@ fn read_string(name: &str) -> Option<String> {
     let (key, value) = (HSTRING::from(KEY), HSTRING::from(name));
     let mut size = 0u32;
     // SAFETY: lần gọi đầu chỉ hỏi kích thước (không có bộ đệm).
-    unsafe { RegGetValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(value.as_ptr()), RRF_RT_REG_SZ, None, None, Some(&mut size)) }.ok().ok()?;
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(value.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            Some(&mut size),
+        )
+    }
+    .ok()
+    .ok()?;
     let mut buf = vec![0u16; (size as usize).div_ceil(2)];
     // SAFETY: `buf` có đúng `size` byte như RegGetValueW vừa báo.
     unsafe {
-        RegGetValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(value.as_ptr()), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut size))
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(value.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
     }
     .ok()
     .ok()?;

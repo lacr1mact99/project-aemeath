@@ -17,22 +17,20 @@
 //!     `hook_max_us` (gồm cả gửi kênh, không gồm CallNextHookEx; phải <= 1000) và `max_lag_ms`.
 //!     `queue_ms` = chờ trong kênh, `lag_ms` = từ lúc hook nhận tới khi xử lý xong (gồm UIA).
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
-use std::sync::{mpsc, OnceLock};
+use std::sync::{OnceLock, mpsc};
 use std::time::{Duration, Instant};
 use uiautomation::types::Point;
 use uiautomation::{UIAutomation, UIElement};
-use windows::core::BOOL;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::HiDpi::{
-    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-};
+use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, ToUnicodeEx};
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::BOOL;
 
 static STOP: AtomicBool = AtomicBool::new(false);
 static EPOCH: OnceLock<Instant> = OnceLock::new();
@@ -151,10 +149,14 @@ fn process(rx: mpsc::Receiver<Raw>) {
         let mut j = match ev.kind {
             Kind::Mouse { msg, x, y } => {
                 let btn = match msg {
-                    WM_LBUTTONDOWN => "l_down", WM_LBUTTONUP => "l_up",
-                    WM_RBUTTONDOWN => "r_down", WM_RBUTTONUP => "r_up",
-                    WM_MBUTTONDOWN => "m_down", WM_MBUTTONUP => "m_up",
-                    WM_MOUSEWHEEL => "wheel", _ => "other",
+                    WM_LBUTTONDOWN => "l_down",
+                    WM_LBUTTONUP => "l_up",
+                    WM_RBUTTONDOWN => "r_down",
+                    WM_RBUTTONUP => "r_up",
+                    WM_MBUTTONDOWN => "m_down",
+                    WM_MBUTTONUP => "m_up",
+                    WM_MOUSEWHEEL => "wheel",
+                    _ => "other",
                 };
                 let mut j = json!({"ev": "mouse", "btn": btn, "x": x, "y": y,
                                    "injected": ev.flags & 1 != 0});
@@ -240,7 +242,10 @@ fn main() {
             std::process::exit(1);
         }
     };
-    eprintln!("hook đã cài; chạy {}. Ctrl+C để dừng.", if secs > 0 { format!("{secs} giây") } else { "tới Ctrl+C".into() });
+    eprintln!(
+        "hook đã cài; chạy {}. Ctrl+C để dừng.",
+        if secs > 0 { format!("{secs} giây") } else { "tới Ctrl+C".into() }
+    );
     let end = (secs > 0).then(|| Instant::now() + Duration::from_secs(secs));
     while !STOP.load(SeqCst) && end.is_none_or(|e| Instant::now() < e) {
         std::thread::sleep(Duration::from_millis(50));

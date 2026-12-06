@@ -110,7 +110,12 @@ fn recognize(target: isize, point: (i32, i32), radius: i32, masks: &[Rect]) -> R
 /// windows of `target`'s process with other processes' windows and `masks` blacked out (same rules as
 /// `capture_window`). Returns every recognized word and line with its screen-coordinate rect. Language is
 /// vi-VN when installed, else en-US. Gives up after 5 s with `OcrError::OcrTimeout` (FR-004).
-pub fn ocr_around(target: isize, point: (i32, i32), radius: i32, masks: &[Rect]) -> Result<Vec<(String, Rect)>, OcrError> {
+pub fn ocr_around(
+    target: isize,
+    point: (i32, i32),
+    radius: i32,
+    masks: &[Rect],
+) -> Result<Vec<(String, Rect)>, OcrError> {
     if radius <= 0 {
         return Err(OcrError::Failed("radius must be positive".into()));
     }

@@ -232,10 +232,9 @@ fn settings_defaults_roundtrip_and_unknown_field_rejected() {
     assert!(!fs::read_to_string(st.settings_path()).unwrap().contains("api_key"));
 
     const SECRET: &str = "sk-SUPERSECRET123";
-    for bad in [
-        format!("version: 1\napi_key: {SECRET}\n"),
-        format!("version: 1\nmodel: {{name: x, api_key: {SECRET}}}\n"),
-    ] {
+    for bad in
+        [format!("version: 1\napi_key: {SECRET}\n"), format!("version: 1\nmodel: {{name: x, api_key: {SECRET}}}\n")]
+    {
         fs::write(st.settings_path(), bad).unwrap();
         match st.load_settings() {
             Err(StoreError::Invalid(m)) => assert!(!m.contains(SECRET) && !m.contains("SUPERSECRET"), "{m}"),

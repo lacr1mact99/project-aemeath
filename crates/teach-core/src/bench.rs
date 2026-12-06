@@ -71,7 +71,12 @@ pub fn skill_dirs(dir: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 /// Chạy mọi skill trong `dir`: `reset.ps1` → chạy bản sao → `check.ps1`. `run_env`: `None` = desktop thật.
-pub fn mode1(dir: &Path, data_root: &Path, run_env: Option<RunEnvFactory>, worker_lock: &str) -> Result<Vec<Row>, String> {
+pub fn mode1(
+    dir: &Path,
+    data_root: &Path,
+    run_env: Option<RunEnvFactory>,
+    worker_lock: &str,
+) -> Result<Vec<Row>, String> {
     let store = Store::open(data_root);
     let (engine, events) = match run_env {
         Some(f) => Engine::with_run_env(store, worker_lock, f),
@@ -91,7 +96,10 @@ fn row(skill: &str, result: String) -> Row {
 
 fn one(engine: &Engine, events: &std::sync::mpsc::Receiver<Event>, data_root: &Path, skill_dir: &Path) -> Row {
     let label = skill_dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let skill = match fs::read_to_string(skill_dir.join("skill.yaml")).map_err(|e| e.to_string()).and_then(|t| Skill::from_yaml(&t)) {
+    let skill = match fs::read_to_string(skill_dir.join("skill.yaml"))
+        .map_err(|e| e.to_string())
+        .and_then(|t| Skill::from_yaml(&t))
+    {
         Ok(s) => s,
         Err(e) => return row(&label, format!("error: {e}")),
     };
@@ -148,11 +156,15 @@ fn one(engine: &Engine, events: &std::sync::mpsc::Receiver<Event>, data_root: &P
 }
 
 pub fn table(rows: &[Row]) -> String {
-    let mut out = format!("{:<28} {:<28} {:<6} {:>5} {:>8} {:>8}\n", "skill", "result", "check", "model", "ms", "p95/step");
+    let mut out =
+        format!("{:<28} {:<28} {:<6} {:>5} {:>8} {:>8}\n", "skill", "result", "check", "model", "ms", "p95/step");
     for r in rows {
         let over = if r.step_p95_ms > STEP_P95_TARGET_MS { " >2s" } else { "" };
         let check = if r.check_ok { "ok" } else { "FAIL" };
-        out += &format!("{:<28} {:<28} {:<6} {:>5} {:>8} {:>8}{over}\n", r.skill, r.result, check, r.model_calls, r.ms, r.step_p95_ms);
+        out += &format!(
+            "{:<28} {:<28} {:<6} {:>5} {:>8} {:>8}{over}\n",
+            r.skill, r.result, check, r.model_calls, r.ms, r.step_p95_ms
+        );
     }
     let passed = rows.iter().filter(|r| r.passed()).count();
     let false_ok = rows.iter().filter(|r| r.false_success()).count();

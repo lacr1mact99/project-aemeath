@@ -55,12 +55,16 @@ fn ocr_find(d: &dyn Desktop, w: &WindowInfo, label: &str) -> Option<Rect> {
 /// Số phần tử khớp selector không phải vị trí (dùng cho `element_exists`/`element_absent`). OCR lỗi → `None`.
 pub fn count_matches(d: &dyn Desktop, w: &WindowInfo, sel: &Selector) -> Result<Option<usize>, UiaError> {
     match sel.form() {
-        Some(SelectorForm::AutomationId | SelectorForm::RoleName) => Ok(Some(d.find_all(w.hwnd, &uia_condition(sel))?.len())),
+        Some(SelectorForm::AutomationId | SelectorForm::RoleName) => {
+            Ok(Some(d.find_all(w.hwnd, &uia_condition(sel))?.len()))
+        }
         Some(SelectorForm::OcrText) => {
             let r = w.rect;
             let radius = (r.right - r.left).max(r.bottom - r.top);
             match d.ocr_around(w.hwnd, center(&r), radius, &[]) {
-                Ok(items) => Ok(Some(usize::from(ocr::find_label(&items, sel.ocr_text.as_deref().unwrap_or("")).is_some()))),
+                Ok(items) => {
+                    Ok(Some(usize::from(ocr::find_label(&items, sel.ocr_text.as_deref().unwrap_or("")).is_some())))
+                }
                 Err(_) => Ok(None),
             }
         }
@@ -84,7 +88,13 @@ fn try_one(d: &dyn Desktop, w: &WindowInfo, sel: &Selector, id: String) -> Resul
             let Some(el) = found.pop() else { return Ok(One::Miss) };
             let info = d.element_info(&el)?;
             let Some(rect) = info.rect else { return Ok(One::Miss) };
-            Ok(One::Hit(Resolved { point: center(&rect), element: Some(el), info: Some(info), selector: id, position_only: false }))
+            Ok(One::Hit(Resolved {
+                point: center(&rect),
+                element: Some(el),
+                info: Some(info),
+                selector: id,
+                position_only: false,
+            }))
         }
         Some(SelectorForm::OcrText) => {
             let Some(rect) = ocr_find(d, w, sel.ocr_text.as_deref().unwrap_or("")) else { return Ok(One::Miss) };
@@ -161,7 +171,10 @@ pub fn resolve(
 /// FR-049: `hit` là chính `target` hoặc nằm trong nó.
 // ponytail: so bằng role/name/automation_id/khung + tiền tố đường dẫn vai trò, không dùng RuntimeId; thêm RuntimeId vào ElementInfo nếu gặp hai phần tử trùng hết các trường này.
 pub fn same_or_within(target: &ElementInfo, hit: &ElementInfo) -> bool {
-    let same = hit.role == target.role && hit.name == target.name && hit.automation_id == target.automation_id && hit.rect == target.rect;
+    let same = hit.role == target.role
+        && hit.name == target.name
+        && hit.automation_id == target.automation_id
+        && hit.rect == target.rect;
     let inside = match (target.rect, hit.rect) {
         (Some(t), Some(h)) => h.left >= t.left && h.top >= t.top && h.right <= t.right && h.bottom <= t.bottom,
         _ => false,

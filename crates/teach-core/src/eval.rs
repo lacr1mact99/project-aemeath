@@ -84,7 +84,8 @@ pub fn score(case: &Case, answer: Option<&Answer>) -> bool {
     match Kind::from_code(&case.kind) {
         Some(Kind::PickElement | Kind::Diagnose) => answer.to_json() == case.expected,
         Some(Kind::LabelStep) => {
-            let (Answer::Intent(s), Ok(rules)) = (answer, serde_json::from_value::<LabelRules>(case.expected.clone())) else {
+            let (Answer::Intent(s), Ok(rules)) = (answer, serde_json::from_value::<LabelRules>(case.expected.clone()))
+            else {
                 return false;
             };
             let lower = s.to_lowercase();
@@ -141,7 +142,12 @@ fn rate(results: &[(Kind, bool)], kind: Option<Kind>) -> f64 {
 
 /// Chạy từng ca, gọi `progress(done, total)` sau mỗi ca. Lỗi xác thực / không có model / chưa cấu hình dừng ngay
 /// (mọi ca sau cũng sẽ lỗi); lỗi mạng chỉ làm trượt ca đó.
-pub fn run(client: &Client, cases: &[Case], release_set: bool, progress: &mut dyn FnMut(usize, usize)) -> Result<Report, ModelError> {
+pub fn run(
+    client: &Client,
+    cases: &[Case],
+    release_set: bool,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<Report, ModelError> {
     let redactor = Redactor::default();
     let mut results = Vec::with_capacity(cases.len());
     let mut per_case = Vec::with_capacity(cases.len());

@@ -36,7 +36,12 @@ impl Request {
     pub fn last_user(&self) -> String {
         let v = self.json();
         let msgs = v["messages"].as_array().cloned().unwrap_or_default();
-        msgs.iter().rev().find(|m| m["role"] == "user").and_then(|m| m["content"].as_str()).unwrap_or_default().to_owned()
+        msgs.iter()
+            .rev()
+            .find(|m| m["role"] == "user")
+            .and_then(|m| m["content"].as_str())
+            .unwrap_or_default()
+            .to_owned()
     }
 }
 
@@ -91,12 +96,18 @@ fn serve(stream: TcpStream, resp: Option<Resp>, recorded: &Mutex<Vec<Request>>) 
     }
     let len = head
         .lines()
-        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+        .find_map(|l| {
+            l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0))
+        })
         .unwrap_or(0);
     let mut body = vec![0; len];
     _ = reader.read_exact(&mut body);
     let path = head.split_whitespace().nth(1).unwrap_or_default().to_owned();
-    recorded.lock().unwrap().push(Request { path, headers: head.clone(), body: String::from_utf8_lossy(&body).into_owned() });
+    recorded.lock().unwrap().push(Request {
+        path,
+        headers: head.clone(),
+        body: String::from_utf8_lossy(&body).into_owned(),
+    });
     respond(stream, resp.unwrap_or(Resp::Status(500, "script exhausted".into())), &head);
 }
 
@@ -112,6 +123,9 @@ fn respond(mut stream: TcpStream, resp: Resp, head: &str) {
             return respond(stream, *r, head);
         }
     };
-    let out = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+    let out = format!(
+        "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
     _ = stream.write_all(out.as_bytes());
 }

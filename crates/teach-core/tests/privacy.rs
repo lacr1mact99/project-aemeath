@@ -17,7 +17,12 @@ const PARAM: &str = "KHACH-HANG-ABC";
 const TYPED: &str = "Xin chào bạn";
 
 fn client(base_url: &str) -> Client {
-    let ep = Endpoint { base_url: base_url.into(), model: "m".into(), timeout: Duration::from_secs(5), allow_plain_http: false };
+    let ep = Endpoint {
+        base_url: base_url.into(),
+        model: "m".into(),
+        timeout: Duration::from_secs(5),
+        allow_plain_http: false,
+    };
     Client::new(ep, "sk-key-123".into()).unwrap()
 }
 
@@ -33,8 +38,20 @@ fn leaky_question() -> Question {
         process: "erp.exe".into(),
         recorded: Target { role: "Button".into(), name: format!("Lưu {SECRET}"), automation_id: None },
         candidates: vec![
-            Element { role: "Button".into(), name: format!("xin CHÀO BẠN {PARAM}"), automation_id: None, states: vec!["enabled"], window: None },
-            Element { role: "Text".into(), name: "ab Z9 tab".into(), automation_id: None, states: vec![], window: None },
+            Element {
+                role: "Button".into(),
+                name: format!("xin CHÀO BẠN {PARAM}"),
+                automation_id: None,
+                states: vec!["enabled"],
+                window: None,
+            },
+            Element {
+                role: "Text".into(),
+                name: "ab Z9 tab".into(),
+                automation_id: None,
+                states: vec![],
+                window: None,
+            },
         ],
     })
 }
@@ -48,7 +65,10 @@ fn assert_clean(s: &str) {
 
 #[test]
 fn requests_and_logs_never_contain_sensitive_values() {
-    let srv = FakeModel::start(vec![Resp::Content(format!("I think {PARAM} and {SECRET}: not json")), Resp::Content("{\"choice\": 1}".into())]);
+    let srv = FakeModel::start(vec![
+        Resp::Content(format!("I think {PARAM} and {SECRET}: not json")),
+        Resp::Content("{\"choice\": 1}".into()),
+    ]);
     let mut logs: Vec<CallLog> = Vec::new();
     let r = client(&srv.base_url).ask(&leaky_question(), &redactor(), &mut |l| logs.push(l));
     assert_eq!(r, Ok(Outcome::Answer(Answer::Choice(1))));
@@ -71,7 +91,10 @@ fn requests_and_logs_never_contain_sensitive_values() {
 fn model_answer_with_parameter_value_is_masked_before_logging() {
     let srv = FakeModel::start(vec![Resp::Content(format!("{{\"intent\": \"Nhập {PARAM} vào ô Mã\"}}"))]);
     let mut logs = Vec::new();
-    let q = Question::Label { this: "type 14 characters into Edit \"Mã\" in \"Phiếu thu\"".into(), lang: teach_core::i18n::Lang::Vi };
+    let q = Question::Label {
+        this: "type 14 characters into Edit \"Mã\" in \"Phiếu thu\"".into(),
+        lang: teach_core::i18n::Lang::Vi,
+    };
     let r = client(&srv.base_url).ask(&q, &redactor(), &mut |l| logs.push(l));
     assert_eq!(r, Ok(Outcome::Answer(Answer::Intent(format!("Nhập {MASK} vào ô Mã")))));
     assert_clean(&serde_json::to_string(&logs).unwrap());
@@ -89,8 +112,8 @@ fn authorization_goes_only_to_the_configured_server() {
 }
 
 mod recording {
-    use super::support::{FakeDesktop, FakeElement};
     use super::SECRET;
+    use super::support::{FakeDesktop, FakeElement};
     use std::fs;
     use std::path::PathBuf;
     use std::sync::Mutex;
@@ -125,17 +148,25 @@ mod recording {
     fn field(d: &FakeDesktop, name: &str, rect: Option<[i32; 4]>, password: Option<bool>) -> usize {
         d.add_element(FakeElement {
             window: HWND,
-            info: ElementInfo { name: name.into(), role: "Edit".into(), rect: rect.map(Rect::from_xywh), enabled: true, ..ElementInfo::default() },
+            info: ElementInfo {
+                name: name.into(),
+                role: "Edit".into(),
+                rect: rect.map(Rect::from_xywh),
+                enabled: true,
+                ..ElementInfo::default()
+            },
             value: None,
             password,
         })
     }
 
     fn key(c: char) -> [Msg; 2] {
-        let ev = |down| Msg::Signal(Signal::Input {
-            event: RawEvent::Key { vk: 0xE7, scan: c as u16, flags: 0x10, extra: 0, down, time: now_tick() },
-            foreground: HWND,
-        });
+        let ev = |down| {
+            Msg::Signal(Signal::Input {
+                event: RawEvent::Key { vk: 0xE7, scan: c as u16, flags: 0x10, extra: 0, down, time: now_tick() },
+                foreground: HWND,
+            })
+        };
         [ev(true), ev(false)]
     }
 
@@ -144,17 +175,24 @@ mod recording {
     }
 
     fn click(x: i32, y: i32, time: u32) -> [Msg; 2] {
-        let ev = |down| Msg::Signal(Signal::Input {
-            event: RawEvent::Button { button: MouseButton::Left, down, x, y, flags: 0, extra: 0, time },
-            foreground: HWND,
-        });
+        let ev = |down| {
+            Msg::Signal(Signal::Input {
+                event: RawEvent::Button { button: MouseButton::Left, down, x, y, flags: 0, extra: 0, time },
+                foreground: HWND,
+            })
+        };
         [ev(true), ev(false)]
     }
 
     fn ctrl_c() -> Vec<Msg> {
         [(0xA2u16, true), (0x43, true), (0x43, false), (0xA2, false)]
             .into_iter()
-            .map(|(vk, down)| Msg::Signal(Signal::Input { event: RawEvent::Key { vk, scan: 0, flags: 0, extra: 0, down, time: now_tick() }, foreground: HWND }))
+            .map(|(vk, down)| {
+                Msg::Signal(Signal::Input {
+                    event: RawEvent::Key { vk, scan: 0, flags: 0, extra: 0, down, time: now_tick() },
+                    foreground: HWND,
+                })
+            })
             .collect()
     }
 
@@ -174,7 +212,11 @@ mod recording {
 
     /// Chạy recorder trên luồng riêng; `script(d, tx)` gửi sự kiện, rồi gửi `Stop`.
     fn record(d: &FakeDesktop, script: impl FnOnce(&FakeDesktop, &mpsc::Sender<Msg>)) -> Run {
-        let dir = std::env::temp_dir().join(format!("teach-rec-test-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+        let dir = std::env::temp_dir().join(format!(
+            "teach-rec-test-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
         _ = fs::remove_dir_all(&dir);
         let notes = Mutex::new(Vec::new());
         let (tx, rx) = mpsc::channel();
@@ -208,7 +250,10 @@ mod recording {
     }
 
     fn shot_files(dir: &std::path::Path) -> Vec<String> {
-        let mut v: Vec<String> = fs::read_dir(dir.join("shots")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        let mut v: Vec<String> = fs::read_dir(dir.join("shots"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
         v.sort();
         v
     }
@@ -244,9 +289,15 @@ mod recording {
         assert!(matches!(t[1], EventKind::Type { secret: true, text: None, .. }));
         assert!(matches!(t[2], EventKind::Type { secret: false, text: Some(s), .. } if s == "hello"));
         let masks = d.capture_masks();
-        assert!(masks.iter().any(|m| m.contains(&Rect::from_xywh([10, 10, 200, 20]))), "password rect masked: {masks:?}");
+        assert!(
+            masks.iter().any(|m| m.contains(&Rect::from_xywh([10, 10, 200, 20]))),
+            "password rect masked: {masks:?}"
+        );
         assert!(masks.iter().any(|m| m.contains(&Rect::from_xywh([10, 40, 200, 20]))), "unknown field rect masked");
-        assert_eq!(run.notes.iter().filter(|n| matches!(n, Note::Warning { kind: Warning::TextNotRecorded, .. })).count(), 2);
+        assert_eq!(
+            run.notes.iter().filter(|n| matches!(n, Note::Warning { kind: Warning::TextNotRecorded, .. })).count(),
+            2
+        );
         let clip: Vec<_> = run.events.iter().filter(|e| matches!(e.kind, EventKind::Clipboard { .. })).collect();
         assert_eq!(clip.len(), 1);
         let line = run.raw.lines().find(|l| l.contains("\"clipboard\"")).unwrap();
@@ -308,8 +359,16 @@ mod recording {
                 tx.send(m).unwrap();
             }
         });
-        let EventKind::Click { c, .. } = &run.events.iter().find(|e| matches!(e.kind, EventKind::Click { .. })).unwrap().kind else { unreachable!() };
-        assert!(c.uncertain.contains(&Uncertain::Element) && c.uncertain.contains(&Uncertain::ShotBefore), "{:?}", c.uncertain);
+        let EventKind::Click { c, .. } =
+            &run.events.iter().find(|e| matches!(e.kind, EventKind::Click { .. })).unwrap().kind
+        else {
+            unreachable!()
+        };
+        assert!(
+            c.uncertain.contains(&Uncertain::Element) && c.uncertain.contains(&Uncertain::ShotBefore),
+            "{:?}",
+            c.uncertain
+        );
     }
 
     #[test]
@@ -325,9 +384,17 @@ mod recording {
                 std::thread::sleep(Duration::from_millis(50));
             }
         });
-        let xs: Vec<i32> = run.events.iter().filter_map(|e| if let EventKind::Click { x, .. } = e.kind { Some(x) } else { None }).collect();
+        let xs: Vec<i32> = run
+            .events
+            .iter()
+            .filter_map(|e| if let EventKind::Click { x, .. } = e.kind { Some(x) } else { None })
+            .collect();
         assert_eq!(xs, (0..20).map(|i| 10 + i * 10).collect::<Vec<_>>());
-        let states: Vec<_> = run.events.iter().filter(|e| matches!(&e.kind, EventKind::State { uncertain, .. } if uncertain.contains(&Uncertain::State))).collect();
+        let states: Vec<_> = run
+            .events
+            .iter()
+            .filter(|e| matches!(&e.kind, EventKind::State { uncertain, .. } if uncertain.contains(&Uncertain::State)))
+            .collect();
         assert!(!states.is_empty(), "state cut short by the next queued click is uncertain");
     }
 

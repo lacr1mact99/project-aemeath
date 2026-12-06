@@ -20,20 +20,18 @@
 //! Last line: `0.14: detect_ms=.. recover_ms=.. hotkey_during_loss=k/n lag p99=.. suggest RECORD_LAG_LIMIT_MS=..`
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering::SeqCst};
-use std::sync::{mpsc, OnceLock};
+use std::sync::{OnceLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use windows::core::w;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::HiDpi::{
-    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-};
+use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::w;
 
 const VK_F24_: u16 = 0x87;
 const WM_REINSTALL: u32 = WM_APP + 1;
@@ -82,10 +80,7 @@ fn note_event(down: bool, f24: bool) {
             }
         }
     }
-    if down
-        && f24
-        && FORCE_REMAIN.try_update(SeqCst, SeqCst, |n| n.checked_sub(1)).is_ok()
-    {
+    if down && f24 && FORCE_REMAIN.try_update(SeqCst, SeqCst, |n| n.checked_sub(1)).is_ok() {
         FORCED_START_MS.store(ms(), SeqCst);
         thread::sleep(Duration::from_millis(FORCE_SLEEP_MS.load(SeqCst) as u64));
     }
@@ -163,8 +158,18 @@ fn hook_thread(ready: mpsc::Sender<(u32, isize)>) {
         };
         RegisterClassW(&wc);
         let hwnd = CreateWindowExW(
-            WINDOW_EX_STYLE(0), w!("spike_hookloss"), w!(""), WINDOW_STYLE(0),
-            0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(hinst), None,
+            WINDOW_EX_STYLE(0),
+            w!("spike_hookloss"),
+            w!(""),
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            Some(hinst),
+            None,
         )
         .unwrap();
         // D-2: RegisterHotKey ở luồng riêng để luồng hook kẹt không kéo đường dừng thứ hai theo.
@@ -192,8 +197,18 @@ fn hotkey_thread() {
         };
         RegisterClassW(&wc);
         let hwnd = CreateWindowExW(
-            WINDOW_EX_STYLE(0), w!("spike_hookloss_hotkey"), w!(""), WINDOW_STYLE(0),
-            0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(hinst), None,
+            WINDOW_EX_STYLE(0),
+            w!("spike_hookloss_hotkey"),
+            w!(""),
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            Some(hinst),
+            None,
         )
         .unwrap();
         if let Err(e) = RegisterHotKey(Some(hwnd), 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_ESCAPE.0 as u32) {
@@ -232,8 +247,12 @@ fn send_f24() {
 
 fn send_hotkey() {
     send(&[
-        key(VK_CONTROL.0, false), key(VK_MENU.0, false), key(VK_ESCAPE.0, false),
-        key(VK_ESCAPE.0, true), key(VK_MENU.0, true), key(VK_CONTROL.0, true),
+        key(VK_CONTROL.0, false),
+        key(VK_MENU.0, false),
+        key(VK_ESCAPE.0, false),
+        key(VK_ESCAPE.0, true),
+        key(VK_MENU.0, true),
+        key(VK_CONTROL.0, true),
     ]);
 }
 
@@ -359,7 +378,8 @@ fn run_force(args: &[String], hwnd: isize, timeout: u32) -> (u64, u64, u32) {
     let r = mon.join().unwrap();
     println!(
         "F24 injected={} seen_by_hook={} missed={}",
-        F24_SENT.load(SeqCst), F24_SEEN.load(SeqCst),
+        F24_SENT.load(SeqCst),
+        F24_SEEN.load(SeqCst),
         F24_SENT.load(SeqCst).saturating_sub(F24_SEEN.load(SeqCst))
     );
     r
@@ -407,13 +427,22 @@ fn run_lag(args: &[String]) -> u64 {
     done.store(true, SeqCst);
     let (mut lags, focus) = proc_t.join().unwrap();
     lags.sort();
-    println!("sent={} hook_seen={} processed={} uia_ms={uia_ms} real_uia={real}", F24_SENT.load(SeqCst), F24_SEEN.load(SeqCst), lags.len());
+    println!(
+        "sent={} hook_seen={} processed={} uia_ms={uia_ms} real_uia={real}",
+        F24_SENT.load(SeqCst),
+        F24_SEEN.load(SeqCst),
+        lags.len()
+    );
     let (p99, mx) = (pct(&lags, 0.99), lags.last().copied().unwrap_or(0));
     println!("lag_ms p50={} p90={} p99={p99} max={mx}", pct(&lags, 0.5), pct(&lags, 0.9));
     let mut suggest = None;
     for lim in [100u64, 250, 500, 1000] {
         let u = lags.iter().filter(|&&l| l > lim).count();
-        println!("limit {lim:>4} ms: uncertain {u}/{} ({:.0}%)", lags.len(), 100.0 * u as f64 / lags.len().max(1) as f64);
+        println!(
+            "limit {lim:>4} ms: uncertain {u}/{} ({:.0}%)",
+            lags.len(),
+            100.0 * u as f64 / lags.len().max(1) as f64
+        );
         if suggest.is_none() && u * 20 <= lags.len() {
             suggest = Some(lim); // ponytail: first candidate with <=5% uncertain; judgement left to the operator
         }
@@ -464,6 +493,10 @@ fn main() {
     };
     println!(
         "0.14: detect_ms={} recover_ms={} hotkey_during_loss={}/{} lag p99={} suggest RECORD_LAG_LIMIT_MS={sug}",
-        f(det), f(rec), HK_LOSS.load(SeqCst), HK_SENT_LOSS.load(SeqCst), f(p99)
+        f(det),
+        f(rec),
+        HK_LOSS.load(SeqCst),
+        HK_SENT_LOSS.load(SeqCst),
+        f(p99)
     );
 }

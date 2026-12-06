@@ -81,8 +81,13 @@ pub trait Desktop {
     fn is_elevated(&self, hwnd: isize) -> bool;
 
     fn capture(&self, hwnd: isize, masks: &[Rect], out: &Path) -> Result<(u32, u32), String>;
-    fn ocr_around(&self, hwnd: isize, point: (i32, i32), radius: i32, masks: &[Rect])
-        -> Result<Vec<(String, Rect)>, OcrError>;
+    fn ocr_around(
+        &self,
+        hwnd: isize,
+        point: (i32, i32),
+        radius: i32,
+        masks: &[Rect],
+    ) -> Result<Vec<(String, Rect)>, OcrError>;
 
     fn is_locked(&self) -> bool;
     fn idle(&self) -> Duration;

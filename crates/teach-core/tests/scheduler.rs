@@ -216,7 +216,10 @@ fn idle_machine_asks_within_30s_and_never_runs_without_run_now() {
 
     let out = w.run_now(a[0].0).unwrap();
     assert_eq!(w.start_runs(), 1);
-    assert!(matches!(&out[1], Output::History(r) if r.event == Event::RunStarted), "history is written before the run starts");
+    assert!(
+        matches!(&out[1], Output::History(r) if r.event == Event::RunStarted),
+        "history is written before the run starts"
+    );
     assert!(matches!(&out[2], Output::StartRun { key, .. } if key == &a[0].1));
     assert_eq!(events(&out), vec![Event::RunStarted]);
     assert_eq!(w.m.state_of(&a[0].1), Some(State::Running));

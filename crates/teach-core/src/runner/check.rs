@@ -7,7 +7,12 @@ use crate::skill::{self, Condition, Selector};
 
 use super::resolve;
 
-pub fn eval(d: &dyn Desktop, c: &Condition, target: Option<&ElementRef>, inputs: &HashMap<String, String>) -> Result<Option<bool>, UiaError> {
+pub fn eval(
+    d: &dyn Desktop,
+    c: &Condition,
+    target: Option<&ElementRef>,
+    inputs: &HashMap<String, String>,
+) -> Result<Option<bool>, UiaError> {
     let sub = |s: &str| skill::substitute(s, inputs);
     let fg = d.foreground();
     Ok(match c {

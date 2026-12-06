@@ -16,21 +16,18 @@
 
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
-use std::sync::{mpsc, OnceLock};
+use std::sync::{OnceLock, mpsc};
 use std::time::{Duration, Instant};
-use windows::core::BOOL;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::HiDpi::{
-    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-};
+use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
-    VIRTUAL_KEY,
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::BOOL;
 
 const TEACH_MAGIC: usize = 0x7EAC_4A5C;
 
@@ -57,8 +54,11 @@ fn report(extra: usize, injected: bool, key: bool, desc: String) {
         USER_INJECTED.fetch_add(injected as u64, SeqCst);
         if let Some(tx) = TX.get() {
             let t = EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64;
-            let _ = tx.send(json!({"class": "user", "t_ms": t, "extra": extra,
-                                   "injected": injected, "what": desc}).to_string());
+            let _ = tx.send(
+                json!({"class": "user", "t_ms": t, "extra": extra,
+                                   "injected": injected, "what": desc})
+                .to_string(),
+            );
         }
     }
 }
@@ -66,8 +66,13 @@ fn report(extra: usize, injected: bool, key: bool, desc: String) {
 unsafe extern "system" fn key_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         let k = unsafe { &*(lp.0 as *const KBDLLHOOKSTRUCT) };
-        let desc = format!("key vk={} sc={} down={} flags={:#x}", k.vkCode, k.scanCode,
-                           matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN), k.flags.0);
+        let desc = format!(
+            "key vk={} sc={} down={} flags={:#x}",
+            k.vkCode,
+            k.scanCode,
+            matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN),
+            k.flags.0
+        );
         report(k.dwExtraInfo, k.flags.0 & 0x10 != 0, true, desc);
     }
     unsafe { CallNextHookEx(None, code, wp, lp) }
@@ -104,7 +109,13 @@ fn key_input(unit: u16, up: bool) -> INPUT {
 
 fn main() {
     let mut dry = false;
-    let pos: Vec<String> = std::env::args().skip(1).filter(|a| { dry |= a == "--dry"; a != "--dry" }).collect();
+    let pos: Vec<String> = std::env::args()
+        .skip(1)
+        .filter(|a| {
+            dry |= a == "--dry";
+            a != "--dry"
+        })
+        .collect();
     let countdown: u64 = pos.first().and_then(|s| s.parse().ok()).unwrap_or(5);
     let text = pos.get(1).cloned().unwrap_or_else(|| "Ươ ạ ẫ ỹ".to_string());
     let units: Vec<u16> = text.encode_utf16().collect();

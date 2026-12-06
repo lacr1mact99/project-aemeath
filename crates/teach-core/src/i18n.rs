@@ -110,17 +110,31 @@ impl ErrorCode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Msg {
     /// `Bấm "X" (Role)` / `Click "X" (Role)`
-    Click { name: String, role: String },
+    Click {
+        name: String,
+        role: String,
+    },
     /// `Gõ vào ô "X"` / `Type into "X"`
-    TypeInto { name: String },
+    TypeInto {
+        name: String,
+    },
     /// `Nhấn K` / `Press K`
-    Press { keys: String },
+    Press {
+        keys: String,
+    },
     /// `Bấm tại vị trí X%, Y% của cửa sổ` / `Click at X%, Y% of the window`
-    ClickAt { x_pct: u32, y_pct: u32 },
+    ClickAt {
+        x_pct: u32,
+        y_pct: u32,
+    },
     /// `Cuộn trong "X"` / `Scroll in "X"`
-    Scroll { name: String },
+    Scroll {
+        name: String,
+    },
     /// `Mở X` / `Open X`
-    Launch { app: String },
+    Launch {
+        app: String,
+    },
     Pause(Pause),
     Error(ErrorCode),
 }
@@ -172,9 +186,13 @@ pub fn text(lang: Lang, msg: &Msg) -> String {
             }
         }
         Msg::Pause(p) => match p {
-            Pause::RepairBudget => pick("Đã hết số lần tự sửa cho bước này.", "The repair budget for this step is used up."),
+            Pause::RepairBudget => {
+                pick("Đã hết số lần tự sửa cho bước này.", "The repair budget for this step is used up.")
+            }
             Pause::StepTimeout => pick("Bước này chạy quá thời gian cho phép.", "This step exceeded its time limit."),
-            Pause::TargetUnresponsive => pick("Ứng dụng đích không phản hồi.", "The target application is not responding."),
+            Pause::TargetUnresponsive => {
+                pick("Ứng dụng đích không phản hồi.", "The target application is not responding.")
+            }
             Pause::FocusMismatchSecret => pick(
                 "Tiêu điểm không đúng ô cần gõ bí mật; đã dừng để không gõ nhầm chỗ.",
                 "Focus is not on the field for the secret; paused so nothing is typed in the wrong place.",
@@ -183,23 +201,35 @@ pub fn text(lang: Lang, msg: &Msg) -> String {
                 "Không thể kiểm chứng bước này; cần bạn xác nhận.",
                 "This step cannot be verified; your confirmation is needed.",
             ),
-            Pause::ModelDeclined => pick("Mô hình từ chối chọn phần tử cho bước này.", "The model declined to pick an element for this step."),
+            Pause::ModelDeclined => pick(
+                "Mô hình từ chối chọn phần tử cho bước này.",
+                "The model declined to pick an element for this step.",
+            ),
             Pause::ApprovalRetryBlocked => pick(
                 "Bước cần duyệt không được tự thử lại.",
                 "A step that needs approval is not retried automatically.",
             ),
-            Pause::RetryUnsafe => pick(
-                "Không an toàn để thử lại bước này tự động.",
-                "It is not safe to retry this step automatically.",
-            ),
+            Pause::RetryUnsafe => {
+                pick("Không an toàn để thử lại bước này tự động.", "It is not safe to retry this step automatically.")
+            }
             Pause::NotDiscriminating => pick(
                 "Không phân biệt được phần tử đích với phần tử khác.",
                 "The target cannot be told apart from other elements.",
             ),
-            Pause::InputGap => pick("Thiếu giá trị đầu vào cho bước này.", "A required input value is missing for this step."),
-            Pause::FocusMismatch => pick("Cửa sổ đang được chọn không phải cửa sổ của bước.", "The focused window is not the one this step expects."),
-            Pause::WindowAmbiguous => pick("Có nhiều cửa sổ khớp; không rõ cửa sổ nào đúng.", "Several windows match; it is unclear which one is right."),
-            Pause::SecretStep => pick("Bước nhập bí mật; cần bạn gõ trực tiếp.", "This is a secret-entry step; please type it yourself."),
+            Pause::InputGap => {
+                pick("Thiếu giá trị đầu vào cho bước này.", "A required input value is missing for this step.")
+            }
+            Pause::FocusMismatch => pick(
+                "Cửa sổ đang được chọn không phải cửa sổ của bước.",
+                "The focused window is not the one this step expects.",
+            ),
+            Pause::WindowAmbiguous => pick(
+                "Có nhiều cửa sổ khớp; không rõ cửa sổ nào đúng.",
+                "Several windows match; it is unclear which one is right.",
+            ),
+            Pause::SecretStep => {
+                pick("Bước nhập bí mật; cần bạn gõ trực tiếp.", "This is a secret-entry step; please type it yourself.")
+            }
             Pause::TargetElevated => pick(
                 "Ứng dụng đích chạy với quyền cao hơn; Teach không thể điều khiển.",
                 "The target application runs elevated; Teach cannot control it.",
@@ -209,8 +239,13 @@ pub fn text(lang: Lang, msg: &Msg) -> String {
             ErrorCode::Invalid => pick("Yêu cầu không hợp lệ.", "Invalid request."),
             ErrorCode::Busy => pick("Đang bận với việc khác.", "Busy with another task."),
             ErrorCode::NotFound => pick("Không tìm thấy.", "Not found."),
-            ErrorCode::NotReady => pick("Chưa sẵn sàng (cần chạy thử và xác nhận trước).", "Not ready (a confirmed trial run is needed first)."),
-            ErrorCode::Conflict => pick("Xung đột: nội dung đã bị thay đổi ở nơi khác.", "Conflict: the content was changed elsewhere."),
+            ErrorCode::NotReady => pick(
+                "Chưa sẵn sàng (cần chạy thử và xác nhận trước).",
+                "Not ready (a confirmed trial run is needed first).",
+            ),
+            ErrorCode::Conflict => {
+                pick("Xung đột: nội dung đã bị thay đổi ở nơi khác.", "Conflict: the content was changed elsewhere.")
+            }
             ErrorCode::Model => pick("Lỗi khi gọi mô hình.", "Model call failed."),
             ErrorCode::Io => pick("Lỗi đọc/ghi tệp.", "File read/write error."),
         },

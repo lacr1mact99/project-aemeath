@@ -69,7 +69,11 @@ pub fn retry_message(kind: Kind, err: ParseError) -> String {
 pub fn response_format(kind: Kind, options: usize) -> serde_json::Value {
     let index = serde_json::json!({"type": "integer", "minimum": 1, "maximum": options.max(1)});
     let (name, properties, required) = match kind {
-        Kind::PickElement => ("pick_element", serde_json::json!({"choice": {"anyOf": [index, {"type": "string", "enum": ["none"]}]}}), vec!["choice"]),
+        Kind::PickElement => (
+            "pick_element",
+            serde_json::json!({"choice": {"anyOf": [index, {"type": "string", "enum": ["none"]}]}}),
+            vec!["choice"],
+        ),
         Kind::Diagnose => (
             "diagnose",
             serde_json::json!({"action": {"type": "string", "enum": ["wait", "retry", "dismiss", "ask_user"]}, "choice": {"anyOf": [index, {"type": "null"}]}}),
@@ -86,7 +90,8 @@ pub fn tokens(messages: &[Message]) -> usize {
 }
 
 fn retry_reserve(kind: Kind) -> usize {
-    let errs = [ParseError::NoJson, ParseError::BadJson, ParseError::OutOfRange, ParseError::NotAllowed, ParseError::TooLong];
+    let errs =
+        [ParseError::NoJson, ParseError::BadJson, ParseError::OutOfRange, ParseError::NotAllowed, ParseError::TooLong];
     errs.into_iter().map(|e| retry_message(kind, e).chars().count()).max().unwrap_or(0)
 }
 
@@ -149,9 +154,15 @@ pub struct DiagnoseInput {
 pub enum Question {
     Pick(PickInput),
     Diagnose(DiagnoseInput),
-    Label { this: String, lang: Lang },
+    Label {
+        this: String,
+        lang: Lang,
+    },
     /// Phần user dựng sẵn (câu hỏi mẫu, `probe-model`).
-    Raw { kind: Kind, user: String },
+    Raw {
+        kind: Kind,
+        user: String,
+    },
 }
 
 impl Question {
@@ -174,7 +185,8 @@ impl Question {
     }
 
     fn render(&self, keep: usize) -> String {
-        let action = |a: Action| serde_json::to_value(a).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+        let action =
+            |a: Action| serde_json::to_value(a).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
         let mut lines = Vec::new();
         match self {
             Question::Pick(p) => {
@@ -267,7 +279,9 @@ pub fn label_this(step: &Step) -> String {
         }),
         _ => s.automation_id.as_ref().map(|id| format!("element id={id}")),
     });
-    let point = sel.and_then(|s| s.xy_in_window).map(|[x, y]| format!("a point at {:.0}%, {:.0}% of the window", x * 100.0, y * 100.0));
+    let point = sel
+        .and_then(|s| s.xy_in_window)
+        .map(|[x, y]| format!("a point at {:.0}%, {:.0}% of the window", x * 100.0, y * 100.0));
     let target = element.or(point).unwrap_or_else(|| "the window".into());
     let window = step.window.as_ref();
     let place = window

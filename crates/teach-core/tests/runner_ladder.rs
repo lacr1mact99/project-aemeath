@@ -24,7 +24,11 @@ static SEQ: AtomicU32 = AtomicU32::new(0);
 struct Tmp(PathBuf);
 impl Tmp {
     fn new() -> Tmp {
-        let p = std::env::temp_dir().join(format!("teach-runner-test-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+        let p = std::env::temp_dir().join(format!(
+            "teach-runner-test-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
         fs::create_dir_all(&p).unwrap();
         Tmp(p)
     }
@@ -112,7 +116,14 @@ const SAVE: Rect = Rect { left: 10, top: 10, right: 60, bottom: 40 };
 const EDIT: Rect = Rect { left: 100, top: 100, right: 400, bottom: 130 };
 
 fn window(hwnd: isize, pid: u32, process: &str, title: &str) -> WindowInfo {
-    WindowInfo { hwnd, pid, process: process.into(), process_path: format!(r"C:\x\{process}"), title: title.into(), rect: Rect { left: 0, top: 0, right: 800, bottom: 600 } }
+    WindowInfo {
+        hwnd,
+        pid,
+        process: process.into(),
+        process_path: format!(r"C:\x\{process}"),
+        title: title.into(),
+        rect: Rect { left: 0, top: 0, right: 800, bottom: 600 },
+    }
 }
 
 fn element(window: isize, role: &str, name: &str, aid: &str, rect: Rect) -> FakeElement {
@@ -178,7 +189,8 @@ fn env() -> Env {
 }
 
 fn run(e: &Env, d: &FakeDesktop, host: &FakeHost, s: &Skill) -> Finished {
-    let plan = Plan { run_id: "r1", skill_name: "demo", skill: s, trigger: "manual", inputs: &e.inputs, budget: &e.budget };
+    let plan =
+        Plan { run_id: "r1", skill_name: "demo", skill: s, trigger: "manual", inputs: &e.inputs, budget: &e.budget };
     runner::run(d, &e.store, host, &e.clock, &plan)
 }
 
@@ -211,7 +223,10 @@ fn unchanged_ui_runs_without_model_and_verifies() {
     assert_eq!(lines[0]["type"], "header");
     assert_eq!(lines[0]["skill_fingerprint"], skill(CLICK_SAVE).exec_fingerprint());
     let step = &step_lines(&e)[0];
-    assert_eq!((step["rung"].as_u64(), step["selector"].as_str(), step["dispatch"].as_str()), (Some(3), Some("orig:0"), Some("sent")));
+    assert_eq!(
+        (step["rung"].as_u64(), step["selector"].as_str(), step["dispatch"].as_str()),
+        (Some(3), Some("orig:0"), Some("sent"))
+    );
     assert_eq!(step["pre_expect"]["before_rung1"], serde_json::json!([false]));
     assert_eq!(step["shot"], "s01.png");
     assert_eq!(lines.last().unwrap()["steps"]["verified"], 1);
@@ -381,7 +396,11 @@ fn already_true_expect_is_executed_unverified() {
 #[test]
 fn unverifiable_step_with_missing_target_asks_user() {
     let (e, d) = (env(), notepad());
-    let s = skill(&CLICK_SAVE.replace("automation_id: save", "automation_id: gone").replace("    expect: [{window_title_contains: Saved}]\n", ""));
+    let s = skill(
+        &CLICK_SAVE
+            .replace("automation_id: save", "automation_id: gone")
+            .replace("    expect: [{window_title_contains: Saved}]\n", ""),
+    );
     let host = FakeHost::new(always(Choice::Continue));
     let f = run(&e, &d, &host, &s);
     assert_eq!((f.outcome, f.counts.confirmed_by_user), (Outcome::Succeeded, 1));
@@ -501,7 +520,10 @@ fn time_budget_counts_only_machine_time() {
     let (mut e, d) = (env(), notepad());
     e.budget.max_minutes = 1;
     let s = skill(&format!("{WAIT_40S}{}", WAIT_40S.replace("id: 1", "id: 2")));
-    assert_eq!(run(&e, &d, &FakeHost::new(always(Choice::Cancel)), &s).outcome, Outcome::Failed(FailReason::TimeBudget));
+    assert_eq!(
+        run(&e, &d, &FakeHost::new(always(Choice::Cancel)), &s).outcome,
+        Outcome::Failed(FailReason::TimeBudget)
+    );
 
     let (mut e, d) = (env(), notepad());
     e.budget.max_minutes = 1;
@@ -512,7 +534,8 @@ fn time_budget_counts_only_machine_time() {
         PromptOutcome::Answered(Choice::Approve)
     });
     let s = skill(&format!("{CLICK_SAVE}    approval: true\n"));
-    let plan = Plan { run_id: "r1", skill_name: "demo", skill: &s, trigger: "manual", inputs: &e.inputs, budget: &e.budget };
+    let plan =
+        Plan { run_id: "r1", skill_name: "demo", skill: &s, trigger: "manual", inputs: &e.inputs, budget: &e.budget };
     assert_eq!(runner::run(&d, &e.store, &host, &*clock, &plan).outcome, Outcome::Succeeded);
 }
 
@@ -520,7 +543,10 @@ fn time_budget_counts_only_machine_time() {
 fn disk_full_fails_before_step() {
     let (mut e, d) = (env(), notepad());
     e.store = Store::open(&e.tmp.0).with_min_free_bytes(u64::MAX);
-    assert_eq!(run(&e, &d, &FakeHost::new(always(Choice::Cancel)), &skill(CLICK_SAVE)).outcome, Outcome::Failed(FailReason::DiskFull));
+    assert_eq!(
+        run(&e, &d, &FakeHost::new(always(Choice::Cancel)), &skill(CLICK_SAVE)).outcome,
+        Outcome::Failed(FailReason::DiskFull)
+    );
     assert!(d.events().is_empty());
 }
 
@@ -579,10 +605,16 @@ fn launch_without_window_fails_after_wait() {
 fn expired_prompts_never_approve() {
     let s = skill(&format!("{CLICK_SAVE}    approval: true\n"));
     let (e, d) = (env(), notepad());
-    assert_eq!(run(&e, &d, &FakeHost::new(|_, _| PromptOutcome::Expired), &s).outcome, Outcome::Failed(FailReason::ApprovalTimeout));
+    assert_eq!(
+        run(&e, &d, &FakeHost::new(|_, _| PromptOutcome::Expired), &s).outcome,
+        Outcome::Failed(FailReason::ApprovalTimeout)
+    );
     let (e, d) = (env(), notepad());
     d.on_input(|_, _| {});
-    assert_eq!(run(&e, &d, &FakeHost::new(|_, _| PromptOutcome::Expired), &skill(CLICK_SAVE)).outcome, Outcome::Failed(FailReason::StuckTimeout));
+    assert_eq!(
+        run(&e, &d, &FakeHost::new(|_, _| PromptOutcome::Expired), &skill(CLICK_SAVE)).outcome,
+        Outcome::Failed(FailReason::StuckTimeout)
+    );
     assert_eq!(clicks(&d), 1);
 }
 

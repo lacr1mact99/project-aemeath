@@ -12,25 +12,22 @@
 //! ERR) with latency vs the nearest WTS event, SM_REMOTESESSION changes. Pass = every lock/UAC/RDP-disconnect
 //! is detected (by WTS event or desktop poll) before the next action; minimized-RDP case: just record what shows.
 
-use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering::SeqCst};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering::SeqCst};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use windows::core::{w, PWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::RemoteDesktop::{
-    WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
+    NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
 };
 use windows::Win32::System::StationsAndDesktops::{
-    CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS,
-    UOI_NAME,
+    CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, GetUserObjectInformationW, OpenInputDesktop, UOI_NAME,
 };
-use windows::Win32::UI::HiDpi::{
-    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-};
+use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{PWSTR, w};
 
 static START: OnceLock<Instant> = OnceLock::new();
 static LAST_WTS_MS: AtomicU64 = AtomicU64::new(0);
@@ -69,7 +66,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             let now = ms();
             LAST_WTS_MS.store(now, SeqCst);
             let d = now.saturating_sub(LAST_DESK_MS.load(SeqCst));
-            log(format!("WM_WTSSESSION_CHANGE {} ({}) session_id={} (+{d}ms after last desktop transition)", reason(wp.0), wp.0, lp.0));
+            log(format!(
+                "WM_WTSSESSION_CHANGE {} ({}) session_id={} (+{d}ms after last desktop transition)",
+                reason(wp.0),
+                wp.0,
+                lp.0
+            ));
             LRESULT(0)
         }
         WM_CLOSE => {
@@ -154,8 +156,18 @@ fn main() {
         };
         RegisterClassW(&wc);
         let hwnd = CreateWindowExW(
-            WINDOW_EX_STYLE(0), w!("spike_session"), w!(""), WINDOW_STYLE(0),
-            0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(hinst), None,
+            WINDOW_EX_STYLE(0),
+            w!("spike_session"),
+            w!(""),
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            Some(hinst),
+            None,
         )
         .unwrap();
         HWND_RAW.store(hwnd.0 as isize, SeqCst);

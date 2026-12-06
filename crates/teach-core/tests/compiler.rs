@@ -166,7 +166,8 @@ fn clipboard_events_do_not_add_steps() {
 #[test]
 fn menu_copy_then_paste_is_not_external() {
     let t = Tmp::new();
-    let w = r#""window":{"title":"A - Notepad","process":"notepad.exe","process_path":"C:\\n.exe","rect":[0,0,100,100]}"#;
+    let w =
+        r#""window":{"title":"A - Notepad","process":"notepad.exe","process_path":"C:\\n.exe","rect":[0,0,100,100]}"#;
     let el = r#""element":{"name":"Copy","role":"MenuItem","is_password":false}"#;
     let ev = format!(
         concat!(
@@ -190,7 +191,10 @@ fn menu_copy_then_paste_is_not_external() {
     let dir = inline_trace(&t, "20261201-000002", &ev.lines().skip(2).collect::<Vec<_>>().join("\n"));
     let c = compile(&t.store(), &dir, Lang::En).unwrap();
     assert_eq!(c.skill.steps.len(), 1);
-    assert!(c.skill.steps[0].warnings.contains(&"clipboard_external".to_string()), "dán qua menu không có sao chép trước");
+    assert!(
+        c.skill.steps[0].warnings.contains(&"clipboard_external".to_string()),
+        "dán qua menu không có sao chép trước"
+    );
 }
 
 #[test]
@@ -332,7 +336,8 @@ fn invalid_trace_is_kept_and_reported() {
 
 fn write_ten_minutes(dir: &Path) {
     fs::create_dir_all(dir).unwrap();
-    let w = r#""window":{"title":"Orders - App","process":"app.exe","process_path":"C:\\app.exe","rect":[0,0,1920,1040]}"#;
+    let w =
+        r#""window":{"title":"Orders - App","process":"app.exe","process_path":"C:\\app.exe","rect":[0,0,1920,1040]}"#;
     let mut ev = String::new();
     for i in 0..200u64 {
         let t = i * 3000;
@@ -383,7 +388,9 @@ fn double_click_becomes_one_step() {
     let w = r#""window":{"title":"Tài liệu","process":"explorer.exe","process_path":"C:\\Windows\\explorer.exe","rect":[0,0,800,600]}"#;
     let el = r#""element":{"name":"bao-cao.xlsx","role":"ListItem","automation_id":"","class_name":"","path":[],"rect":[100,100,200,20],"is_password":false}"#;
     let click = |t_ms: u32, double: bool, shot: &str| {
-        format!(r#"{{"t_ms":{t_ms},"kind":"click","button":"left","x":150,"y":110,"double":{double},{w},{el},"ocr_text":null,"shot_before":"{shot}a.png","shot_after":"{shot}b.png"}}"#)
+        format!(
+            r#"{{"t_ms":{t_ms},"kind":"click","button":"left","x":150,"y":110,"double":{double},{w},{el},"ocr_text":null,"shot_before":"{shot}a.png","shot_after":"{shot}b.png"}}"#
+        )
     };
     let events = [click(100, false, "0001"), click(300, true, "0002"), click(2000, false, "0003")].join("\n") + "\n";
     let dir = inline_trace(&t, "20261205-090000", &events);
@@ -391,7 +398,10 @@ fn double_click_becomes_one_step() {
     let clicks: Vec<&Step> = c.skill.steps.iter().filter(|s| s.action == Action::Click).collect();
     assert_eq!(clicks.len(), 2, "{:#?}", c.skill.steps);
     assert!(clicks[0].double && !clicks[1].double);
-    assert_eq!(c.skill.steps.iter().map(|s| s.id).collect::<Vec<_>>(), (1..=c.skill.steps.len() as u32).collect::<Vec<_>>());
+    assert_eq!(
+        c.skill.steps.iter().map(|s| s.id).collect::<Vec<_>>(),
+        (1..=c.skill.steps.len() as u32).collect::<Vec<_>>()
+    );
     let back = Skill::from_yaml(&c.skill.to_yaml().unwrap()).unwrap();
     assert!(back.steps.iter().any(|s| s.double));
 }

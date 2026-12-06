@@ -29,7 +29,9 @@ fn example_valid_and_round_trips() {
 fn rule1_unknown_fields_and_status_rejected() {
     assert!(Skill::from_yaml(&EXAMPLE.replace("version: 1\n", "version: 1\nstatus: ready\n")).is_err());
     assert!(Skill::from_yaml(&EXAMPLE.replace("version: 1\n", "version: 1\nlast_confirmed_run: x\n")).is_err());
-    assert!(Skill::from_yaml(&EXAMPLE.replace("    intent: Mở Excel\n", "    intent: Mở Excel\n    foo: 1\n")).is_err());
+    assert!(
+        Skill::from_yaml(&EXAMPLE.replace("    intent: Mở Excel\n", "    intent: Mở Excel\n    foo: 1\n")).is_err()
+    );
     let mut s = example();
     s.version = 2;
     assert!(has(&s, "version", "unsupported_version"));
@@ -116,7 +118,8 @@ fn rule5_expect_no_secret_no_xy() {
     s.steps[2].expect = vec![Condition::TargetValueEquals("{{secret:cong_bao_cao}}".into())];
     assert!(has(&s, "steps[2].expect[0]", "secret_not_allowed"));
     let mut s = example();
-    s.steps[1].skip_if = Some(Condition::ElementExists(Selector { xy_in_window: Some([0.1, 0.1]), ..Default::default() }));
+    s.steps[1].skip_if =
+        Some(Condition::ElementExists(Selector { xy_in_window: Some([0.1, 0.1]), ..Default::default() }));
     assert!(has(&s, "steps[1].skip_if", "selector_form"));
 }
 
@@ -173,7 +176,8 @@ fn warnings() {
     assert!(s.compute_warnings()[1].contains(&"coordinates_only"));
 
     // suggest_approval: nút "Gửi" (so khớp bỏ dấu), không tự bật approval.
-    s.steps[1].target = Some(vec![Selector { role: Some("Button".into()), name: Some("GUI".into()), ..Default::default() }]);
+    s.steps[1].target =
+        Some(vec![Selector { role: Some("Button".into()), name: Some("GUI".into()), ..Default::default() }]);
     assert!(s.compute_warnings()[1].contains(&"suggest_approval"));
     s.refresh_warnings();
     assert!(!s.steps[1].approval);

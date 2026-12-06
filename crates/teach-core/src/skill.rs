@@ -336,7 +336,18 @@ pub fn substitute(s: &str, inputs: &HashMap<String, String>) -> String {
 
 /// Tên nút gợi ý bật `approval` (FR-021), so khớp sau `fold`.
 const APPROVAL_NAMES: &[&str] = &[
-    "Gửi", "Send", "Submit", "Xoá", "Xóa", "Delete", "Remove", "Thanh toán", "Pay", "Đặt hàng", "Order", "Xác nhận",
+    "Gửi",
+    "Send",
+    "Submit",
+    "Xoá",
+    "Xóa",
+    "Delete",
+    "Remove",
+    "Thanh toán",
+    "Pay",
+    "Đặt hàng",
+    "Order",
+    "Xác nhận",
     "Confirm",
 ];
 const APPROVAL_KEYS: &[&str] = &["delete", "shift+delete", "ctrl+enter", "alt+f4"];
@@ -500,9 +511,10 @@ impl Skill {
                         err(format!("{sp}.at"), "not_allowed");
                     }
                     if let Some([fx, fy]) = sel.xy_in_window
-                        && (!(0.0..=1.0).contains(&fx) || !(0.0..=1.0).contains(&fy)) {
-                            err(format!("{sp}.xy_in_window"), "out_of_range");
-                        }
+                        && (!(0.0..=1.0).contains(&fx) || !(0.0..=1.0).contains(&fy))
+                    {
+                        err(format!("{sp}.xy_in_window"), "out_of_range");
+                    }
                     match &sel.patch {
                         Some(pa) => {
                             seen_patch = true;
@@ -544,9 +556,10 @@ impl Skill {
                     Ok(list) => {
                         for ph in list {
                             if let Placeholder::Input(n) = ph
-                                && !input_names.contains(n) {
-                                    err(format!("{p}.text"), "unknown_input");
-                                }
+                                && !input_names.contains(n)
+                            {
+                                err(format!("{p}.text"), "unknown_input");
+                            }
                         }
                     }
                 }
@@ -554,12 +567,14 @@ impl Skill {
             // Quy tắc 5: `expect`/`skip_if` không bí mật, không xy.
             let conds = s.expect.iter().enumerate().map(|(i, c)| (format!("{p}.expect[{i}]"), c));
             let conds = conds.chain(s.skip_if.iter().map(|c| (format!("{p}.skip_if"), c)));
-            let mut non_text: Vec<(String, &str)> = s.non_text_strings().map(|(f, v)| (format!("{p}.{f}"), v)).collect();
+            let mut non_text: Vec<(String, &str)> =
+                s.non_text_strings().map(|(f, v)| (format!("{p}.{f}"), v)).collect();
             for (cp, c) in conds {
                 if let Some(sel) = c.selector()
-                    && (sel.xy_in_window.is_some() || sel.form().is_none() || sel.patch.is_some() || sel.at.is_some()) {
-                        err(cp.clone(), "selector_form");
-                    }
+                    && (sel.xy_in_window.is_some() || sel.form().is_none() || sel.patch.is_some() || sel.at.is_some())
+                {
+                    err(cp.clone(), "selector_form");
+                }
                 non_text.extend(c.strings().into_iter().map(|st| (cp.clone(), st)));
             }
             // Quy tắc 4, 6: ngoài `text`, giữ chỗ chỉ được là Input đã khai báo.
@@ -589,9 +604,11 @@ impl Skill {
             .map(|s| {
                 let mut w = Vec::new();
                 if let Some(t) = &s.target
-                    && !t.is_empty() && t.iter().all(|x| x.xy_in_window.is_some()) {
-                        w.push("coordinates_only");
-                    }
+                    && !t.is_empty()
+                    && t.iter().all(|x| x.xy_in_window.is_some())
+                {
+                    w.push("coordinates_only");
+                }
                 if s.action == Action::Type && s.text.as_deref().is_some_and(str::is_empty) {
                     w.push("text_not_recorded");
                 }

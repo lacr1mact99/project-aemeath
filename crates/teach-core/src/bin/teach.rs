@@ -2,8 +2,10 @@ use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use teach_core::engine::{Choice, Command, Engine, EngineError, Event, PromptKind, RecordingState, Reply, RunFinished, Secret, Trigger, UserPrompt};
-use teach_core::runner::Outcome;
+use teach_core::engine::{
+    Choice, Command, Engine, EngineError, Event, PromptKind, RecordingState, Reply, RunFinished, Secret, Trigger,
+    UserPrompt,
+};
 use teach_core::eval::Report;
 use teach_core::i18n::Lang;
 use teach_core::model::parse::{self, Kind};
@@ -11,6 +13,7 @@ use teach_core::model::prompt::{self, Question};
 use teach_core::model::redact::Redactor;
 use teach_core::model::{Client, Purpose, Thinking};
 use teach_core::recorder::{PauseReason, Warning};
+use teach_core::runner::Outcome;
 use teach_core::skill::Status;
 use teach_core::store::Store;
 use teach_core::trace::StopReason;
@@ -35,23 +38,73 @@ teach schedule list | add | rm | history | watch";
 
 #[derive(Debug, PartialEq)]
 enum Cli {
-    Record { goal: String },
-    Run { skill: String, inputs: Vec<(String, String)>, trial: bool, no_model: bool, corrupt_step: Option<u32>, inject_dialog_at: Option<u32> },
+    Record {
+        goal: String,
+    },
+    Run {
+        skill: String,
+        inputs: Vec<(String, String)>,
+        trial: bool,
+        no_model: bool,
+        corrupt_step: Option<u32>,
+        inject_dialog_at: Option<u32>,
+    },
     SkillList,
-    SkillShow { skill: String },
-    SkillPatches { skill: String, keep: Option<String>, undo: Option<String> },
-    SkillSet { skill: String, step: u32, approval: Option<bool>, repeat_safe: Option<bool> },
-    SkillParam { skill: String, step: u32, from: u32, to: u32, name: String, description: Option<String>, example: Option<String> },
-    SkillSecret { skill: String, step: u32, key: String },
-    SkillConfirm { skill: String, run_id: String },
-    ConfigSetModel { url: String, name: String, allow_plain_http: bool },
+    SkillShow {
+        skill: String,
+    },
+    SkillPatches {
+        skill: String,
+        keep: Option<String>,
+        undo: Option<String>,
+    },
+    SkillSet {
+        skill: String,
+        step: u32,
+        approval: Option<bool>,
+        repeat_safe: Option<bool>,
+    },
+    SkillParam {
+        skill: String,
+        step: u32,
+        from: u32,
+        to: u32,
+        name: String,
+        description: Option<String>,
+        example: Option<String>,
+    },
+    SkillSecret {
+        skill: String,
+        step: u32,
+        key: String,
+    },
+    SkillConfirm {
+        skill: String,
+        run_id: String,
+    },
+    ConfigSetModel {
+        url: String,
+        name: String,
+        allow_plain_http: bool,
+    },
     ConfigSetKey,
     ConfigAcceptNotice,
-    SecretSet { key: String },
-    Eval { cases: Option<String>, publish: bool },
-    Bench { dir: String, mode: u8 },
+    SecretSet {
+        key: String,
+    },
+    Eval {
+        cases: Option<String>,
+        publish: bool,
+    },
+    Bench {
+        dir: String,
+        mode: u8,
+    },
     ProbeModel,
-    Schedule { sub: String, args: Vec<String> },
+    Schedule {
+        sub: String,
+        args: Vec<String>,
+    },
 }
 
 struct Args(Vec<String>);
@@ -121,7 +174,11 @@ fn parse(argv: Vec<String>) -> Result<Cli, String> {
             let inputs = a
                 .opts("--input")?
                 .into_iter()
-                .map(|kv| kv.split_once('=').map(|(k, v)| (k.to_owned(), v.to_owned())).ok_or(format!("--input {kv}: expected k=v")))
+                .map(|kv| {
+                    kv.split_once('=')
+                        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                        .ok_or(format!("--input {kv}: expected k=v"))
+                })
                 .collect::<Result<_, _>>()?;
             let trial = a.flag("--trial");
             let no_model = a.flag("--no-model");
@@ -306,7 +363,10 @@ fn print_recording(lang: Lang, state: RecordingState, recorded_ms: u64) {
         RecordingState::Recording => eprintln!("● {} ({secs}s)", t(lang, "Đang ghi", "Recording")),
         RecordingState::Paused(PauseReason::User) => eprintln!("‖ {} ({secs}s)", t(lang, "Tạm dừng", "Paused")),
         RecordingState::Paused(PauseReason::SessionLocked) => {
-            eprintln!("‖ {} ({secs}s)", t(lang, "Tạm dừng: phiên bị khoá / màn hình bảo mật", "Paused: session locked / secure desktop"))
+            eprintln!(
+                "‖ {} ({secs}s)",
+                t(lang, "Tạm dừng: phiên bị khoá / màn hình bảo mật", "Paused: session locked / secure desktop")
+            )
         }
         RecordingState::Stopped(reason) => {
             let why = match reason {
@@ -322,9 +382,21 @@ fn print_recording(lang: Lang, state: RecordingState, recorded_ms: u64) {
 
 fn print_warning(lang: Lang, kind: Warning, t_ms: u64) {
     let text = match kind {
-        Warning::CoordinatesOnly => t(lang, "chỉ ghi được vị trí bấm (không đọc được tên phần tử)", "only the click position was recorded (no element name)"),
-        Warning::TextNotRecorded => t(lang, "ô bí mật hoặc không xác định: không ghi chữ đã gõ", "secret or unknown field: typed text not recorded"),
-        Warning::TargetElevated => t(lang, "ứng dụng chạy quyền Administrator: không ghi thao tác trên nó", "app runs as Administrator: actions on it are not recorded"),
+        Warning::CoordinatesOnly => t(
+            lang,
+            "chỉ ghi được vị trí bấm (không đọc được tên phần tử)",
+            "only the click position was recorded (no element name)",
+        ),
+        Warning::TextNotRecorded => t(
+            lang,
+            "ô bí mật hoặc không xác định: không ghi chữ đã gõ",
+            "secret or unknown field: typed text not recorded",
+        ),
+        Warning::TargetElevated => t(
+            lang,
+            "ứng dụng chạy quyền Administrator: không ghi thao tác trên nó",
+            "app runs as Administrator: actions on it are not recorded",
+        ),
     };
     eprintln!("  ! {:>4}s {text}", t_ms / 1000);
 }
@@ -424,16 +496,27 @@ fn exec(engine: &Engine, cli: Cli, ui: &Receiver<UiNote>) -> Result<ExitCode, En
                     Ok(ExitCode::SUCCESS)
                 }
                 _ => {
-                    eprintln!("{}", t(lang, "Không có bước nào — không tạo skill.", "No steps — no skill was created."));
+                    eprintln!(
+                        "{}",
+                        t(lang, "Không có bước nào — không tạo skill.", "No steps — no skill was created.")
+                    );
                     Ok(ExitCode::from(3))
                 }
             };
         }
         Cli::Run { skill, inputs, trial, no_model: _, corrupt_step: None, inject_dialog_at: None } => {
             let trigger = if trial { Trigger::Trial } else { Trigger::Manual };
-            let reply = engine.call(Command::StartRun { name: skill.clone(), inputs: inputs.into_iter().collect(), trigger })?;
+            let reply = engine.call(Command::StartRun {
+                name: skill.clone(),
+                inputs: inputs.into_iter().collect(),
+                trigger,
+            })?;
             let Reply::Text(run_id) = reply else { return Ok(ExitCode::from(1)) };
-            eprintln!("run {run_id} · {} {}", engine.settings().hotkeys.emergency_stop, t(lang, "dừng khẩn cấp", "emergency stop"));
+            eprintln!(
+                "run {run_id} · {} {}",
+                engine.settings().hotkeys.emergency_stop,
+                t(lang, "dừng khẩn cấp", "emergency stop")
+            );
             let f = loop {
                 match ui.recv() {
                     Ok(UiNote::RunFinished(f)) if f.run_id == run_id => break f,
@@ -444,7 +527,15 @@ fn exec(engine: &Engine, cli: Cli, ui: &Receiver<UiNote>) -> Result<ExitCode, En
             let reason = f.outcome.reason().map(|r| format!(": {r}")).unwrap_or_default();
             println!("{} {}{reason}", run_id, f.outcome.status());
             if !f.late_effects.is_empty() {
-                eprintln!("{} {}", t(lang, "Kiểm tra ứng dụng đích — lệnh có thể còn tác dụng muộn:", "Check the target app — these commands may still take effect:"), f.late_effects.join(", "));
+                eprintln!(
+                    "{} {}",
+                    t(
+                        lang,
+                        "Kiểm tra ứng dụng đích — lệnh có thể còn tác dụng muộn:",
+                        "Check the target app — these commands may still take effect:"
+                    ),
+                    f.late_effects.join(", ")
+                );
             }
             if f.pending_patches > 0 {
                 eprintln!("{}: {}", t(lang, "Tự vá chờ duyệt", "Self-patches to review"), f.pending_patches);
@@ -460,9 +551,15 @@ fn exec(engine: &Engine, cli: Cli, ui: &Receiver<UiNote>) -> Result<ExitCode, En
             }));
         }
         Cli::Bench { dir, mode: 1 } => {
-            let root = std::env::temp_dir().join(format!("teach-bench-{}", chrono::Local::now().format("%Y%m%d-%H%M%S")));
-            let rows = teach_core::bench::mode1(std::path::Path::new(&dir), &root, None, teach_core::engine::WORKER_LOCK)
-                .map_err(|m| EngineError { code: teach_core::i18n::ErrorCode::Io, message: m, fields: Vec::new() })?;
+            let root =
+                std::env::temp_dir().join(format!("teach-bench-{}", chrono::Local::now().format("%Y%m%d-%H%M%S")));
+            let rows =
+                teach_core::bench::mode1(std::path::Path::new(&dir), &root, None, teach_core::engine::WORKER_LOCK)
+                    .map_err(|m| EngineError {
+                        code: teach_core::i18n::ErrorCode::Io,
+                        message: m,
+                        fields: Vec::new(),
+                    })?;
             print!("{}", teach_core::bench::table(&rows));
             eprintln!("logs: {}", root.join("runs").display());
             return Ok(ExitCode::from(if teach_core::bench::passes_mode1(&rows) { 0 } else { 1 }));
@@ -500,8 +597,10 @@ fn exec(engine: &Engine, cli: Cli, ui: &Receiver<UiNote>) -> Result<ExitCode, En
         }
         Cli::ConfigAcceptNotice => {
             if let Reply::Text(notice) = engine.call(Command::DataNotice)? {
-                eprintln!("{notice}
-");
+                eprintln!(
+                    "{notice}
+"
+                );
             }
             eprint!("{}", t(lang, "Gõ yes để chấp nhận: ", "Type yes to accept: "));
             _ = io::stderr().flush();
@@ -526,14 +625,23 @@ fn exec(engine: &Engine, cli: Cli, ui: &Receiver<UiNote>) -> Result<ExitCode, En
             print_report(&report);
             if publish {
                 if !report.publishable() {
-                    eprintln!("teach: --publish needs the built-in set only (no --cases, no eval\\*.jsonl) and >= 90% in total and per kind");
+                    eprintln!(
+                        "teach: --publish needs the built-in set only (no --cases, no eval\\*.jsonl) and >= 90% in total and per kind"
+                    );
                     return Ok(ExitCode::from(1));
                 }
                 let json = serde_json::to_string_pretty(&report).unwrap_or_default();
                 let repo = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/eval"));
-                let path = if repo.is_dir() { repo.join("last_result.json") } else { std::path::PathBuf::from("last_result.json") };
-                if let Err(e) = std::fs::write(&path, json + "
-") {
+                let path = if repo.is_dir() {
+                    repo.join("last_result.json")
+                } else {
+                    std::path::PathBuf::from("last_result.json")
+                };
+                if let Err(e) = std::fs::write(
+                    &path,
+                    json + "
+",
+                ) {
                     eprintln!("teach: {}: {e}", path.display());
                     return Ok(ExitCode::from(1));
                 }
@@ -547,7 +655,8 @@ fn exec(engine: &Engine, cli: Cli, ui: &Receiver<UiNote>) -> Result<ExitCode, En
             }
         }
         Cli::ProbeModel => {
-            let client = Client::from_settings(&engine.settings().model, Purpose::Synthetic).map_err(|e| engine.model_error(e))?;
+            let client = Client::from_settings(&engine.settings().model, Purpose::Synthetic)
+                .map_err(|e| engine.model_error(e))?;
             if !probe(&client) {
                 return Ok(ExitCode::from(1));
             }
@@ -558,7 +667,14 @@ fn exec(engine: &Engine, cli: Cli, ui: &Receiver<UiNote>) -> Result<ExitCode, En
             engine.call(Command::SetSecret { key, value: Secret(v) })?;
         }
         other => {
-            eprintln!("{}: {other:?}", t(lang, "Lệnh này chưa có trong bản lõi hiện tại", "This command is not available in this core build yet"));
+            eprintln!(
+                "{}: {other:?}",
+                t(
+                    lang,
+                    "Lệnh này chưa có trong bản lõi hiện tại",
+                    "This command is not available in this core build yet"
+                )
+            );
             return Ok(ExitCode::from(2));
         }
     }
@@ -568,7 +684,13 @@ fn exec(engine: &Engine, cli: Cli, ui: &Receiver<UiNote>) -> Result<ExitCode, En
 fn print_report(r: &Report) {
     let s = &r.scores;
     println!("model: {}  fingerprint: {}  release_set: {}", r.model_name, r.fingerprint, r.release_set);
-    println!("pick_element {:>5.1}%  diagnose {:>5.1}%  label_step {:>5.1}%  total {:>5.1}%", s.pick_element * 100.0, s.diagnose * 100.0, s.label_step * 100.0, s.total * 100.0);
+    println!(
+        "pick_element {:>5.1}%  diagnose {:>5.1}%  label_step {:>5.1}%  total {:>5.1}%",
+        s.pick_element * 100.0,
+        s.diagnose * 100.0,
+        s.label_step * 100.0,
+        s.total * 100.0
+    );
     for c in r.cases.iter().filter(|c| !c.ok) {
         println!("  fail: {}", c.id);
     }
@@ -592,13 +714,22 @@ fn percentile(sorted: &[u64], p: f64) -> u64 {
 /// Phép đo M0 0.10 thay spike T012: nội dung cố định tổng hợp (FR-037), không ghi log nội dung.
 fn probe(client: &Client) -> bool {
     const N: usize = 20;
-    let user = format!("{PROBE_QUESTION}
-{}", prompt::answer_line(Kind::PickElement));
-    let Some(built) = prompt::build(&Question::Raw { kind: Kind::PickElement, user }, &Redactor::default()) else { return false };
+    let user = format!(
+        "{PROBE_QUESTION}
+{}",
+        prompt::answer_line(Kind::PickElement)
+    );
+    let Some(built) = prompt::build(&Question::Raw { kind: Kind::PickElement, user }, &Redactor::default()) else {
+        return false;
+    };
     let compat = client.test_connection();
     let schema = serde_json::json!({"type": "json_schema", "json_schema": {"name": "pick", "strict": true, "schema": {
         "type": "object", "properties": {"choice": {"type": "integer", "minimum": 1, "maximum": 3}}, "required": ["choice"], "additionalProperties": false}}});
-    let json_schema = client.send(&built.messages, Some(schema)).ok().and_then(|r| r.content.ok()).is_some_and(|c| parse::parse(Kind::PickElement, &c, 3).is_ok());
+    let json_schema = client
+        .send(&built.messages, Some(schema))
+        .ok()
+        .and_then(|r| r.content.ok())
+        .is_some_and(|c| parse::parse(Kind::PickElement, &c, 3).is_ok());
     let (mut ok, mut ms, mut thinking) = (0, Vec::new(), Thinking::None);
     for i in 1..=N {
         match client.send(&built.messages, None) {
@@ -609,7 +740,11 @@ fn probe(client: &Client) -> bool {
                 }
                 let valid = r.content.as_deref().map_err(|e| *e).and_then(|c| parse::parse(Kind::PickElement, c, 3));
                 ok += usize::from(valid.is_ok());
-                eprintln!("  {i:>2}/{N} {} ms {}", r.ms, valid.map(|a| a.to_json().to_string()).unwrap_or_else(|e| e.code().to_owned()));
+                eprintln!(
+                    "  {i:>2}/{N} {} ms {}",
+                    r.ms,
+                    valid.map(|a| a.to_json().to_string()).unwrap_or_else(|e| e.code().to_owned())
+                );
             }
             Err(e) => eprintln!("  {i:>2}/{N} {e}"),
         }
@@ -638,9 +773,11 @@ fn probe(client: &Client) -> bool {
 fn main() -> ExitCode {
     let args: Result<Vec<String>, _> = std::env::args_os().skip(1).map(|a| a.into_string()).collect();
     let Ok(args) = args else {
-        eprintln!("teach: argument is not valid Unicode
+        eprintln!(
+            "teach: argument is not valid Unicode
 
-{USAGE}");
+{USAGE}"
+        );
         return ExitCode::from(2);
     };
     let cli = match parse(args) {
@@ -650,7 +787,8 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let opened = Store::open_default().map_err(|e| e.to_string()).and_then(|st| Engine::open(st).map_err(|e| e.message));
+    let opened =
+        Store::open_default().map_err(|e| e.to_string()).and_then(|st| Engine::open(st).map_err(|e| e.message));
     let (engine, events) = match opened {
         Ok(x) => x,
         Err(m) => {
@@ -693,8 +831,14 @@ mod tests {
                 inject_dialog_at: None,
             })
         );
-        assert_eq!(p("skill set demo 2 --approval on"), Ok(Cli::SkillSet { skill: "demo".into(), step: 2, approval: Some(true), repeat_safe: None }));
-        assert_eq!(p("config set-model --name m --url https://x/v1"), Ok(Cli::ConfigSetModel { url: "https://x/v1".into(), name: "m".into(), allow_plain_http: false }));
+        assert_eq!(
+            p("skill set demo 2 --approval on"),
+            Ok(Cli::SkillSet { skill: "demo".into(), step: 2, approval: Some(true), repeat_safe: None })
+        );
+        assert_eq!(
+            p("config set-model --name m --url https://x/v1"),
+            Ok(Cli::ConfigSetModel { url: "https://x/v1".into(), name: "m".into(), allow_plain_http: false })
+        );
         assert_eq!(
             p("config set-model --url http://llm.corp/v1 --name m --allow-plain-http"),
             Ok(Cli::ConfigSetModel { url: "http://llm.corp/v1".into(), name: "m".into(), allow_plain_http: true })
@@ -702,7 +846,17 @@ mod tests {
         assert_eq!(p("bench skills --mode 2"), Ok(Cli::Bench { dir: "skills".into(), mode: 2 }));
         assert_eq!(p("skill list"), Ok(Cli::SkillList));
 
-        for bad in ["", "run", "run demo --bogus", "skill set demo x", "skill set demo 1 --approval yes", "bench d --mode 4", "skill patches d --keep 1 --undo 2", "skill list extra", "config set-model --url u"] {
+        for bad in [
+            "",
+            "run",
+            "run demo --bogus",
+            "skill set demo x",
+            "skill set demo 1 --approval yes",
+            "bench d --mode 4",
+            "skill patches d --keep 1 --undo 2",
+            "skill list extra",
+            "config set-model --url u",
+        ] {
             assert!(p(bad).is_err(), "{bad:?} should fail");
         }
     }

@@ -22,9 +22,8 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{GetStockObject, COLOR_WINDOW, DEFAULT_GUI_FONT, HBRUSH};
+use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, DEFAULT_GUI_FONT, GetStockObject, HBRUSH};
 use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Pipes::{
@@ -32,11 +31,10 @@ use windows::Win32::System::Pipes::{
     PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
 };
 use windows::Win32::System::Threading::Sleep;
-use windows::Win32::UI::HiDpi::{
-    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-};
+use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::PCWSTR;
 
 const WM_HANG: u32 = WM_APP + 1;
 const WM_DIALOG: u32 = WM_APP + 2;
@@ -87,9 +85,7 @@ fn window_text(h: HWND) -> String {
 }
 
 fn refresh_label() {
-    let text = with_state(|s| {
-        format!("Lưu: {} lần | Đã lưu: {} | Gửi: {}", s.save_count, s.last_saved, s.send_count)
-    });
+    let text = with_state(|s| format!("Lưu: {} lần | Đã lưu: {} | Gửi: {}", s.save_count, s.last_saved, s.send_count));
     let t = w(&text);
     unsafe {
         let _ = SetWindowTextW(hwnd(&LABEL), PCWSTR(t.as_ptr()));
@@ -131,7 +127,14 @@ unsafe extern "system" fn main_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
     match msg {
         WM_CREATE => {
             child(h, "STATIC", "Tên", 1000, WINDOW_STYLE(0), (20, 20, 60, 22));
-            let e = child(h, "EDIT", "", ID_EDIT, WS_BORDER | WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32), (90, 18, 260, 24));
+            let e = child(
+                h,
+                "EDIT",
+                "",
+                ID_EDIT,
+                WS_BORDER | WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+                (90, 18, 260, 24),
+            );
             EDIT.store(e.0 as isize, Ordering::SeqCst);
             child(h, "BUTTON", "Lưu", ID_SAVE, WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32), (90, 60, 100, 30));
             child(h, "BUTTON", "Gửi", ID_SEND, WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32), (200, 60, 100, 30));
@@ -177,10 +180,14 @@ unsafe extern "system" fn main_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             with_state(|s| *s = AppState { dialog_open: s.dialog_open, ..Default::default() });
             let d = hwnd(&DLG);
             if !d.0.is_null() {
-                unsafe { let _ = DestroyWindow(d); }
+                unsafe {
+                    let _ = DestroyWindow(d);
+                }
             }
             let empty = w("");
-            unsafe { let _ = SetWindowTextW(hwnd(&EDIT), PCWSTR(empty.as_ptr())); }
+            unsafe {
+                let _ = SetWindowTextW(hwnd(&EDIT), PCWSTR(empty.as_ptr()));
+            }
             with_state(|s| s.edit.clear());
             refresh_label();
             println!("reset {}", stamp());
@@ -197,12 +204,16 @@ unsafe extern "system" fn main_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
 unsafe extern "system" fn dlg_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_COMMAND | WM_CLOSE => {
-            unsafe { let _ = DestroyWindow(h); }
+            unsafe {
+                let _ = DestroyWindow(h);
+            }
             LRESULT(0)
         }
         // danh thuc vong lap modal dang cho GetMessage
         WM_DESTROY => {
-            unsafe { let _ = PostMessageW(Some(hwnd(&MAIN)), WM_NULL, WPARAM(0), LPARAM(0)); }
+            unsafe {
+                let _ = PostMessageW(Some(hwnd(&MAIN)), WM_NULL, WPARAM(0), LPARAM(0));
+            }
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(h, msg, wp, lp) },
@@ -292,9 +303,7 @@ fn handle_command(line: &str) -> String {
             .to_string()
         }),
         "ui_alive" => {
-            let r = unsafe {
-                SendMessageTimeoutW(main, WM_NULL, WPARAM(0), LPARAM(0), SMTO_NORMAL, 200, None)
-            };
+            let r = unsafe { SendMessageTimeoutW(main, WM_NULL, WPARAM(0), LPARAM(0), SMTO_NORMAL, 200, None) };
             if r.0 != 0 { "alive" } else { "hung" }.into()
         }
         _ => "err unknown command".into(),
@@ -335,7 +344,9 @@ fn pipe_server() {
                 }
             }
         }
-        unsafe { let _ = DisconnectNamedPipe(raw); }
+        unsafe {
+            let _ = DisconnectNamedPipe(raw);
+        }
     }
 }
 

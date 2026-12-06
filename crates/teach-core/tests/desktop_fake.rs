@@ -24,7 +24,13 @@ fn window(hwnd: isize, process: &str, title: &str) -> WindowInfo {
 fn button(window: isize, name: &str, rect: Rect) -> FakeElement {
     FakeElement {
         window,
-        info: ElementInfo { name: name.into(), role: "Button".into(), rect: Some(rect), enabled: true, ..Default::default() },
+        info: ElementInfo {
+            name: name.into(),
+            role: "Button".into(),
+            rect: Some(rect),
+            enabled: true,
+            ..Default::default()
+        },
         value: None,
         password: Some(false),
     }

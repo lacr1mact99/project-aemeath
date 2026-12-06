@@ -62,7 +62,9 @@ fn choice_outside_choices_is_invalid_and_prompt_stays_open() {
     let (e, rx) = engine(&t);
     let asker = {
         let e = e.clone();
-        thread::spawn(move || e.ask(PromptKind::Stuck, serde_json::json!({"reason": "repair_budget"}), Some("r1"), None))
+        thread::spawn(move || {
+            e.ask(PromptKind::Stuck, serde_json::json!({"reason": "repair_budget"}), Some("r1"), None)
+        })
     };
     let p = next_prompt(&rx);
     assert_eq!(p.choices, ["continue", "cancel"]);
@@ -102,7 +104,11 @@ fn second_job_is_busy_while_worker_holds_lock() {
 
     let (release_tx, release_rx) = mpsc::channel::<()>();
     e.start_job(running, move |_| _ = release_rx.recv()).unwrap();
-    assert_eq!(e.start_job(Activity::Recording, |_| {}).unwrap_err().code, ErrorCode::Busy, "start_recording while running");
+    assert_eq!(
+        e.start_job(Activity::Recording, |_| {}).unwrap_err().code,
+        ErrorCode::Busy,
+        "start_recording while running"
+    );
     release_tx.send(()).unwrap();
     wait_idle(&e);
 }
@@ -159,12 +165,8 @@ fn no_command_returns_a_secret_value() {
     assert!(!format!("{set:?}").contains(&value));
     assert_eq!(e.call(set).unwrap(), Reply::Done);
 
-    let reads = [
-        Command::SecretExists { key: key.clone() },
-        Command::ApiKeySet,
-        Command::GetSettings,
-        Command::ListSkills,
-    ];
+    let reads =
+        [Command::SecretExists { key: key.clone() }, Command::ApiKeySet, Command::GetSettings, Command::ListSkills];
     for cmd in reads {
         let name = format!("{cmd:?}");
         let reply = format!("{:?}", e.call(cmd));
@@ -197,7 +199,10 @@ fn expired_prompt_closes_and_never_counts_as_agreement() {
     assert_eq!(fail_reason(PromptKind::Approval, out), Some(FailReason::ApprovalTimeout));
     assert_eq!(fail_reason(PromptKind::Stuck, out), Some(FailReason::StuckTimeout));
     assert_eq!(fail_reason(PromptKind::TraceCleanup, out), None);
-    assert_eq!(e.call(Command::AnswerPrompt { id: p.id, choice: Choice::Approve }).unwrap_err().code, ErrorCode::Invalid);
+    assert_eq!(
+        e.call(Command::AnswerPrompt { id: p.id, choice: Choice::Approve }).unwrap_err().code,
+        ErrorCode::Invalid
+    );
 }
 
 #[test]
@@ -305,7 +310,8 @@ fn toggling_plain_http_resets_data_notice() {
     assert!(!e.settings().model.data_notice_accepted);
 }
 
-const SKILL: &str = "version: 1\nname: demo\ndescription: d\nsteps:\n  - id: 1\n    intent: wait\n    action: wait\n    wait_ms: 10\n";
+const SKILL: &str =
+    "version: 1\nname: demo\ndescription: d\nsteps:\n  - id: 1\n    intent: wait\n    action: wait\n    wait_ms: 10\n";
 
 #[test]
 fn save_skill_checks_revision_and_fields() {
@@ -320,7 +326,9 @@ fn save_skill_checks_revision_and_fields() {
     };
     let mut edited = (*got).clone();
     edited.description = "new".into();
-    let save = |s: Skill, rev: &str| e.call(Command::SaveSkill { name: "demo".into(), skill: Box::new(s), revision: rev.into() });
+    let save = |s: Skill, rev: &str| {
+        e.call(Command::SaveSkill { name: "demo".into(), skill: Box::new(s), revision: rev.into() })
+    };
     let Reply::Saved { status_changed, .. } = save(edited.clone(), &revision).unwrap() else { panic!() };
     assert!(!status_changed);
     assert_eq!(save(edited.clone(), &revision).unwrap_err().code, ErrorCode::Conflict);

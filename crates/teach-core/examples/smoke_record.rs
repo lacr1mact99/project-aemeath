@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 
 use teach_core::engine::{Choice, Command, Engine, Event, PromptKind, RecordingState, Reply};
 use teach_core::store::Store;
-use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
+};
 
 fn send(keys: &[(u16, bool)]) {
     let inputs: Vec<INPUT> = keys
@@ -13,7 +15,11 @@ fn send(keys: &[(u16, bool)]) {
         .map(|&(vk, down)| INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
-                ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), dwFlags: if down { KEYBD_EVENT_FLAGS(0) } else { KEYEVENTF_KEYUP }, ..Default::default() },
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(vk),
+                    dwFlags: if down { KEYBD_EVENT_FLAGS(0) } else { KEYEVENTF_KEYUP },
+                    ..Default::default()
+                },
             },
         })
         .collect();
@@ -41,7 +47,9 @@ fn main() {
     let mut stopped = false;
     let end = Instant::now() + Duration::from_secs(15);
     while !stopped && Instant::now() < end {
-        if let Ok(Event::RecordingState { state: RecordingState::Stopped(r), .. }) = events.recv_timeout(Duration::from_millis(200)) {
+        if let Ok(Event::RecordingState { state: RecordingState::Stopped(r), .. }) =
+            events.recv_timeout(Duration::from_millis(200))
+        {
             println!("stopped: {r:?}");
             stopped = true;
         }

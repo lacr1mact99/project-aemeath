@@ -22,16 +22,14 @@ use uiautomation::patterns::{UIInvokePattern, UIValuePattern};
 use uiautomation::types::{TreeScope, UIProperty};
 use uiautomation::variants::Variant;
 use uiautomation::{UIAutomation, UIElement};
-use windows::core::PCWSTR;
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
 use windows::Win32::UI::Accessibility::{CUIAutomation8, IUIAutomation, IUIAutomation2};
-use windows::Win32::UI::HiDpi::{
-    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-};
+use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::PCWSTR;
 
 const TEACH_MAGIC: usize = 0x7EAC_4A5C;
 const PIPE: &str = r"\\.\pipe\teach-bench-target";
@@ -42,7 +40,7 @@ const TITLE: &str = "Teach Bench Target";
 #[derive(Default)]
 struct GateState {
     stopped: bool,
-    flag_at: Option<Instant>, // luc co dung duoc bat, ghi duoi mutex
+    flag_at: Option<Instant>,  // luc co dung duoc bat, ghi duoi mutex
     press_at: Option<Instant>, // luc nhan phim / timer
     late_effect_possible: bool,
     sent: Vec<(&'static str, Instant)>,
@@ -189,8 +187,18 @@ fn spawn_stop_paths() {
         let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_proc), Some(hi.into()), 0);
         let cls = [b'S' as u16, b'T' as u16, b'A' as u16, b'T' as u16, b'I' as u16, b'C' as u16, 0];
         let win = CreateWindowExW(
-            WINDOW_EX_STYLE(0), PCWSTR(cls.as_ptr()), PCWSTR::null(), WINDOW_STYLE(0),
-            0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(hi.into()), None,
+            WINDOW_EX_STYLE(0),
+            PCWSTR(cls.as_ptr()),
+            PCWSTR::null(),
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            Some(hi.into()),
+            None,
         );
         let hot = match &win {
             Ok(w) => RegisterHotKey(Some(*w), 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_ESCAPE.0 as u32),
@@ -235,7 +243,11 @@ impl Pipe {
     }
     fn state(&mut self) -> (u64, String, String) {
         let v: serde_json::Value = serde_json::from_str(&self.cmd("state")).unwrap();
-        (v["save_count"].as_u64().unwrap(), v["last_saved"].as_str().unwrap().into(), v["edit"].as_str().unwrap().into())
+        (
+            v["save_count"].as_u64().unwrap(),
+            v["last_saved"].as_str().unwrap().into(),
+            v["edit"].as_str().unwrap().into(),
+        )
     }
 }
 
@@ -247,7 +259,8 @@ struct Call {
 }
 
 fn find(auto: &UIAutomation, win: &UIElement, id: &str) -> Result<UIElement, String> {
-    let c = auto.create_property_condition(UIProperty::AutomationId, Variant::from(id), None).map_err(|e| e.to_string())?;
+    let c =
+        auto.create_property_condition(UIProperty::AutomationId, Variant::from(id), None).map_err(|e| e.to_string())?;
     win.find_first(TreeScope::Descendants, &c).map_err(|e| format!("find {id}: {e}"))
 }
 
@@ -267,7 +280,8 @@ fn worker(
         };
         let auto = UIAutomation::from(raw.clone());
         let a2: IUIAutomation2 = windows::core::Interface::cast(&raw).map_err(|e| e.to_string())?;
-        let mut info = unsafe { format!("default conn={:?} trans={:?}", a2.ConnectionTimeout(), a2.TransactionTimeout()) };
+        let mut info =
+            unsafe { format!("default conn={:?} trans={:?}", a2.ConnectionTimeout(), a2.TransactionTimeout()) };
         if let Some(ms) = uia_timeout {
             unsafe {
                 a2.SetConnectionTimeout(ms).map_err(|e| e.to_string())?;
@@ -276,7 +290,8 @@ fn worker(
             }
         }
         let t: Vec<u16> = TITLE.encode_utf16().chain(Some(0)).collect();
-        let hwnd = unsafe { FindWindowW(PCWSTR::null(), PCWSTR(t.as_ptr())) }.map_err(|e| format!("FindWindow: {e}"))?;
+        let hwnd =
+            unsafe { FindWindowW(PCWSTR::null(), PCWSTR(t.as_ptr())) }.map_err(|e| format!("FindWindow: {e}"))?;
         let win = auto.element_from_handle(hwnd.into()).map_err(|e| e.to_string())?;
         Ok((auto, win, info))
     })();
@@ -296,9 +311,15 @@ fn worker(
     }
     let op = (|| -> Result<Op, String> {
         Ok(match case.as_str() {
-            "uia_read" => Op::Read(vec![find(&auto, &win, "1001")?, find(&auto, &win, "1002")?, find(&auto, &win, "1004")?]),
-            "invoke" => Op::Invoke(find(&auto, &win, "1002")?.get_pattern::<UIInvokePattern>().map_err(|e| e.to_string())?),
-            "setvalue" => Op::SetValue(find(&auto, &win, "1001")?.get_pattern::<UIValuePattern>().map_err(|e| e.to_string())?),
+            "uia_read" => {
+                Op::Read(vec![find(&auto, &win, "1001")?, find(&auto, &win, "1002")?, find(&auto, &win, "1004")?])
+            }
+            "invoke" => {
+                Op::Invoke(find(&auto, &win, "1002")?.get_pattern::<UIInvokePattern>().map_err(|e| e.to_string())?)
+            }
+            "setvalue" => {
+                Op::SetValue(find(&auto, &win, "1001")?.get_pattern::<UIValuePattern>().map_err(|e| e.to_string())?)
+            }
             "sendinput" => {
                 let r = find(&auto, &win, "1002")?.get_bounding_rectangle().map_err(|e| e.to_string())?;
                 Op::Click((r.get_left() + r.get_right()) / 2, (r.get_top() + r.get_bottom()) / 2)
@@ -371,7 +392,9 @@ fn arg<T: std::str::FromStr>(args: &[String], name: &str) -> Option<T> {
 }
 
 fn main() {
-    unsafe { let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); }
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
     let args: Vec<String> = std::env::args().collect();
     let case: String = arg(&args, "--case").expect("--case uia_read|invoke|setvalue|sendinput");
     let runs: usize = arg(&args, "--runs").unwrap_or(5);
@@ -385,7 +408,9 @@ fn main() {
     if auto_stop.is_none() {
         println!("Bam Ctrl+Alt+Esc de dung moi run.");
     }
-    println!("run | press->last_sent_ms | sent_after_flag | in_flight(late_possible) | n_sent | first_call_ms | first_call_res | save_delta | edit_changed | effect_delay_ms(from press) | flag-press_ms | held_released");
+    println!(
+        "run | press->last_sent_ms | sent_after_flag | in_flight(late_possible) | n_sent | first_call_ms | first_call_res | save_delta | edit_changed | effect_delay_ms(from press) | flag-press_ms | held_released"
+    );
 
     let (mut pass, mut late, mut max_delay) = (0usize, false, 0i64);
     for run in 1..=runs {
@@ -453,7 +478,10 @@ fn main() {
         };
         let last_sent = st.sent.last().map(|s| s.1);
         let after = st.sent.iter().filter(|s| s.1 > flag).count();
-        let (first_ms, first_res) = calls.first().map(|c| (c.dur_ms.to_string(), c.res.clone())).unwrap_or(("-".into(), if finished { "-".into() } else { "worker chua thoat".into() }));
+        let (first_ms, first_res) = calls
+            .first()
+            .map(|c| (c.dur_ms.to_string(), c.res.clone()))
+            .unwrap_or(("-".into(), if finished { "-".into() } else { "worker chua thoat".into() }));
         let save_delta = last.0 as i64 - base.0 as i64;
         let edit_changed = last.2 != base.2;
         let delay = change_at.map(|t| ms(t, press));
@@ -475,5 +503,8 @@ fn main() {
             ms(flag, press),
         );
     }
-    println!("0.13 {case}: {pass}/{runs} pass (no dispatch begins > 0 ms after stop), late_effect={} max_delay_ms={max_delay}", if late { "yes" } else { "no" });
+    println!(
+        "0.13 {case}: {pass}/{runs} pass (no dispatch begins > 0 ms after stop), late_effect={} max_delay_ms={max_delay}",
+        if late { "yes" } else { "no" }
+    );
 }

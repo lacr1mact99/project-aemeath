@@ -11,20 +11,25 @@ use std::time::Duration;
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification};
-use windows::Win32::System::StationsAndDesktops::{CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, OpenInputDesktop};
+use windows::Win32::System::RemoteDesktop::{
+    NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
+};
+use windows::Win32::System::StationsAndDesktops::{
+    CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, OpenInputDesktop,
+};
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetLastInputInfo, HOT_KEY_MODIFIERS, LASTINPUTINFO, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
-    RegisterHotKey, UnregisterHotKey,
+    GetAsyncKeyState, GetLastInputInfo, HOT_KEY_MODIFIERS, LASTINPUTINFO, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
+    MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow, GetMessageW, HC_ACTION, HHOOK, HWND_MESSAGE,
-    KBDLLHOOKSTRUCT, KillTimer, MSG, MSLLHOOKSTRUCT, PostMessageW, PostThreadMessageW, RegisterClassW, SetTimer, SetWindowsHookExW,
-    UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN,
-    WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW,
+    CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow, GetMessageW,
+    HC_ACTION, HHOOK, HWND_MESSAGE, KBDLLHOOKSTRUCT, KillTimer, MSG, MSLLHOOKSTRUCT, PostMessageW, PostThreadMessageW,
+    RegisterClassW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_APP, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_TIMER,
+    WM_WTSSESSION_CHANGE, WNDCLASSW,
 };
 use windows::core::w;
 
@@ -93,7 +98,10 @@ pub enum SessionChange {
 pub enum Signal {
     /// Phím / nút / cuộn (không có di chuột thuần tuý), kèm cửa sổ foreground lúc sự kiện xảy ra.
     /// Tổ hợp phím tắt đã nuốt không đi qua đây.
-    Input { event: RawEvent, foreground: isize },
+    Input {
+        event: RawEvent,
+        foreground: isize,
+    },
     Hotkey(HotkeyAction),
     /// Cổng đã dừng và phím đang giữ đã nhả trước khi tín hiệu này được gửi.
     EmergencyStop(StopSource),
@@ -136,7 +144,14 @@ impl KeyFilter {
 
     /// `pressed`: phím bổ trợ đang giữ theo `GetAsyncKeyState`, bù cho sự kiện bổ trợ hook bỏ lỡ.
     /// `registered`: `RegisterHotKey` giữ tổ hợp dừng khẩn cấp → hook chỉ quan sát tổ hợp đó.
-    fn on_key(&mut self, bindings: &[(Combo, HotkeyAction)], vk: u16, down: bool, pressed: Mods, registered: bool) -> Verdict {
+    fn on_key(
+        &mut self,
+        bindings: &[(Combo, HotkeyAction)],
+        vk: u16,
+        down: bool,
+        pressed: Mods,
+        registered: bool,
+    ) -> Verdict {
         if let Some(m) = keys::modifier(vk) {
             self.mods = self.mods.with(m, down);
             return Verdict::Pass;
@@ -280,7 +295,14 @@ unsafe extern "system" fn keyboard_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LR
         };
         match verdict {
             Verdict::Pass => emit(Signal::Input {
-                event: RawEvent::Key { vk, scan: k.scanCode as u16, flags: k.flags.0, extra: k.dwExtraInfo, down, time: k.time },
+                event: RawEvent::Key {
+                    vk,
+                    scan: k.scanCode as u16,
+                    flags: k.flags.0,
+                    extra: k.dwExtraInfo,
+                    down,
+                    time: k.time,
+                },
                 foreground: foreground(),
             }),
             Verdict::Swallow => return LRESULT(1),
@@ -306,7 +328,9 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
         LAST_HOOK_TICK.store(tick(), SeqCst);
         let (x, y, flags, extra, time) = (m.pt.x, m.pt.y, m.flags, m.dwExtraInfo, m.time);
         let button = |button, down| Some(RawEvent::Button { button, down, x, y, flags, extra, time });
-        let wheel = |horizontal| Some(RawEvent::Wheel { delta: i32::from((m.mouseData >> 16) as i16), horizontal, x, y, flags, extra, time });
+        let wheel = |horizontal| {
+            Some(RawEvent::Wheel { delta: i32::from((m.mouseData >> 16) as i16), horizontal, x, y, flags, extra, time })
+        };
         let ev = match wp.0 as u32 {
             WM_LBUTTONDOWN => button(MouseButton::Left, true),
             WM_LBUTTONUP => button(MouseButton::Left, false),
@@ -468,7 +492,8 @@ fn register_emergency(hwnd: HWND) {
     // SAFETY: id 1 thuộc cửa sổ của luồng này; gỡ khi chưa đăng ký chỉ trả lỗi.
     _ = unsafe { UnregisterHotKey(Some(hwnd), 1) };
     // SAFETY: như trên.
-    let ok = emergency_combo().is_some_and(|c| unsafe { RegisterHotKey(Some(hwnd), 1, hotkey_mods(c.mods), u32::from(c.vk)) }.is_ok());
+    let ok = emergency_combo()
+        .is_some_and(|c| unsafe { RegisterHotKey(Some(hwnd), 1, hotkey_mods(c.mods), u32::from(c.vk)) }.is_ok());
     REGISTERED.store(ok, SeqCst);
     if !ok {
         emit(Signal::EmergencyHotkeyUnavailable);
@@ -490,14 +515,37 @@ unsafe extern "system" fn hotkey_window_proc(hwnd: HWND, msg: u32, wp: WPARAM, l
     }
 }
 
-fn message_window(class: windows::core::PCWSTR, proc: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT) -> Result<HWND, String> {
+fn message_window(
+    class: windows::core::PCWSTR,
+    proc: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
+) -> Result<HWND, String> {
     let hinst = instance();
-    let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hinst.unwrap_or_default(), lpszClassName: class, ..Default::default() };
+    let wc = WNDCLASSW {
+        lpfnWndProc: Some(proc),
+        hInstance: hinst.unwrap_or_default(),
+        lpszClassName: class,
+        ..Default::default()
+    };
     // SAFETY: lớp đăng ký lại trả 0 (đã có) — vẫn dùng được.
     _ = unsafe { RegisterClassW(&wc) };
     // SAFETY: cửa sổ message-only, không hiển thị.
-    unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), class, w!(""), WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, hinst, None) }
-        .map_err(|e| e.to_string())
+    unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            class,
+            w!(""),
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            hinst,
+            None,
+        )
+    }
+    .map_err(|e| e.to_string())
 }
 
 fn pump() {
@@ -570,7 +618,10 @@ pub struct Hooks {
 
 impl Hooks {
     /// `bindings`: tổ hợp đã phân tích từ settings; tổ hợp `EmergencyStop` được đăng ký thêm qua `RegisterHotKey`.
-    pub fn start(gate: Arc<Gate>, bindings: Vec<(Combo, HotkeyAction)>) -> Result<(Hooks, Receiver<Signal>), HookError> {
+    pub fn start(
+        gate: Arc<Gate>,
+        bindings: Vec<(Combo, HotkeyAction)>,
+    ) -> Result<(Hooks, Receiver<Signal>), HookError> {
         if ACTIVE.swap(true, SeqCst) {
             return Err(HookError::AlreadyRunning);
         }
@@ -660,10 +711,14 @@ impl Drop for Hooks {
 
 /// Tổ hợp từ chuỗi settings; chuỗi không phân tích được bị bỏ qua (settings đã kiểm khi lưu).
 pub fn bindings_from(emergency_stop: &str, record_pause: &str, record_stop: &str) -> Vec<(Combo, HotkeyAction)> {
-    [(emergency_stop, HotkeyAction::EmergencyStop), (record_pause, HotkeyAction::RecordPause), (record_stop, HotkeyAction::RecordStop)]
-        .into_iter()
-        .filter_map(|(s, a)| Combo::parse(s).map(|c| (c, a)))
-        .collect()
+    [
+        (emergency_stop, HotkeyAction::EmergencyStop),
+        (record_pause, HotkeyAction::RecordPause),
+        (record_stop, HotkeyAction::RecordStop),
+    ]
+    .into_iter()
+    .filter_map(|(s, a)| Combo::parse(s).map(|c| (c, a)))
+    .collect()
 }
 
 #[cfg(test)]
@@ -685,7 +740,10 @@ mod tests {
         let none = Mods::default();
         assert_eq!(f.on_key(&b(), CTRL, true, none, true), Verdict::Pass);
         assert_eq!(f.on_key(&b(), ALT, true, none, true), Verdict::Pass);
-        assert_eq!(f.on_key(&b(), P, true, none, true), Verdict::Fire { action: HotkeyAction::RecordPause, swallow: true });
+        assert_eq!(
+            f.on_key(&b(), P, true, none, true),
+            Verdict::Fire { action: HotkeyAction::RecordPause, swallow: true }
+        );
         assert_eq!(f.on_key(&b(), P, true, none, true), Verdict::Swallow, "auto-repeat");
         assert_eq!(f.on_key(&b(), ALT, false, none, true), Verdict::Pass);
         assert_eq!(f.on_key(&b(), P, false, none, true), Verdict::Swallow, "up after a modifier was released");
@@ -699,7 +757,10 @@ mod tests {
             let mut f = KeyFilter::default();
             f.on_key(&b(), CTRL, true, Mods::default(), registered);
             f.on_key(&b(), ALT, true, Mods::default(), registered);
-            assert_eq!(f.on_key(&b(), ESC, true, Mods::default(), registered), Verdict::Fire { action: HotkeyAction::EmergencyStop, swallow });
+            assert_eq!(
+                f.on_key(&b(), ESC, true, Mods::default(), registered),
+                Verdict::Fire { action: HotkeyAction::EmergencyStop, swallow }
+            );
             let up = f.on_key(&b(), ESC, false, Mods::default(), registered);
             assert_eq!(up, if swallow { Verdict::Swallow } else { Verdict::Pass });
         }
@@ -709,7 +770,10 @@ mod tests {
     fn missed_modifier_events_are_covered_by_async_state_and_extra_modifiers_do_not_match() {
         let mut f = KeyFilter::default();
         let ctrl_alt = Mods::CTRL.with(Mods::ALT, true);
-        assert_eq!(f.on_key(&b(), P, true, ctrl_alt, true), Verdict::Fire { action: HotkeyAction::RecordPause, swallow: true });
+        assert_eq!(
+            f.on_key(&b(), P, true, ctrl_alt, true),
+            Verdict::Fire { action: HotkeyAction::RecordPause, swallow: true }
+        );
         f.on_key(&b(), P, false, ctrl_alt, true);
         assert_eq!(f.on_key(&b(), P, true, ctrl_alt.with(Mods::SHIFT, true), true), Verdict::Pass);
     }

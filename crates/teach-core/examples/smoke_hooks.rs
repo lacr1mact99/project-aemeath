@@ -3,9 +3,11 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use teach_core::platform::hooks::{HotkeyAction, Hooks, RawEvent, Signal, StopSource, bindings_from};
+use teach_core::platform::hooks::{Hooks, HotkeyAction, RawEvent, Signal, StopSource, bindings_from};
 use teach_core::platform::input::Gate;
-use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
+};
 
 const F24: u16 = 0x87;
 const F23: u16 = 0x86;
@@ -18,7 +20,11 @@ fn send(keys: &[(u16, bool)]) {
         .map(|&(vk, down)| INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
-                ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), dwFlags: if down { KEYBD_EVENT_FLAGS(0) } else { KEYEVENTF_KEYUP }, ..Default::default() },
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(vk),
+                    dwFlags: if down { KEYBD_EVENT_FLAGS(0) } else { KEYEVENTF_KEYUP },
+                    ..Default::default()
+                },
             },
         })
         .collect();
@@ -44,7 +50,8 @@ fn key_events(sigs: &[Signal], vk: u16) -> usize {
 
 fn main() {
     let gate = Arc::new(Gate::system());
-    let (hooks, rx) = Hooks::start(Arc::clone(&gate), bindings_from("Ctrl+Alt+F23", "Ctrl+Alt+F24", "Ctrl+Alt+F22")).expect("hooks");
+    let (hooks, rx) =
+        Hooks::start(Arc::clone(&gate), bindings_from("Ctrl+Alt+F23", "Ctrl+Alt+F24", "Ctrl+Alt+F22")).expect("hooks");
     let registered = hooks.emergency_hotkey_registered();
     let mut ok = true;
     let mut check = |name: &str, pass: bool, detail: String| {
@@ -59,7 +66,11 @@ fn main() {
     combo(F24);
     let s = drain(&rx, 500);
     let fired = s.iter().filter(|x| **x == Signal::Hotkey(HotkeyAction::RecordPause)).count();
-    check("record_pause combo fires once and is swallowed", fired == 1 && key_events(&s, F24) == 0, format!("fired={fired} F24 passed={}", key_events(&s, F24)));
+    check(
+        "record_pause combo fires once and is swallowed",
+        fired == 1 && key_events(&s, F24) == 0,
+        format!("fired={fired} F24 passed={}", key_events(&s, F24)),
+    );
 
     combo(F23);
     let s = drain(&rx, 1000);
@@ -73,7 +84,11 @@ fn main() {
 
     hooks.set_watching(true);
     let s = drain(&rx, 2500);
-    check("watching: no gap or guard loss while idle", !s.iter().any(|x| matches!(x, Signal::InputGap | Signal::InputGuardLost)), format!("{s:?}"));
+    check(
+        "watching: no gap or guard loss while idle",
+        !s.iter().any(|x| matches!(x, Signal::InputGap | Signal::InputGuardLost)),
+        format!("{s:?}"),
+    );
 
     drop(hooks);
     let again = Hooks::start(gate, Vec::new());

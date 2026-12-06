@@ -12,7 +12,12 @@ use teach_core::skill::Action;
 const KEY: &str = "sk-TEST-KEY-0123456789";
 
 fn client(base_url: &str, timeout_ms: u64) -> Client {
-    let ep = Endpoint { base_url: base_url.into(), model: "deepseek-chat".into(), timeout: Duration::from_millis(timeout_ms), allow_plain_http: false };
+    let ep = Endpoint {
+        base_url: base_url.into(),
+        model: "deepseek-chat".into(),
+        timeout: Duration::from_millis(timeout_ms),
+        allow_plain_http: false,
+    };
     Client::new(ep, KEY.into()).unwrap()
 }
 
@@ -24,7 +29,13 @@ fn pick(n: usize) -> Question {
         process: "EXCEL.EXE".into(),
         recorded: Target { role: "Button".into(), name: "Lưu".into(), automation_id: Some("FileSave".into()) },
         candidates: (1..=n)
-            .map(|i| Element { role: "Button".into(), name: format!("Lưu {i}"), automation_id: None, states: vec!["enabled"], window: None })
+            .map(|i| Element {
+                role: "Button".into(),
+                name: format!("Lưu {i}"),
+                automation_id: None,
+                states: vec!["enabled"],
+                window: None,
+            })
             .collect(),
     })
 }
@@ -47,24 +58,42 @@ fn think_block_and_extra_text_are_ignored() {
     let req = &srv.requests()[0];
     assert_eq!(req.path, "/v1/chat/completions");
     let v = req.json();
-    assert_eq!((v["temperature"].as_i64(), v["stream"].as_bool(), v["model"].as_str()), (Some(0), Some(false), Some("deepseek-chat")));
+    assert_eq!(
+        (v["temperature"].as_i64(), v["stream"].as_bool(), v["model"].as_str()),
+        (Some(0), Some(false), Some("deepseek-chat"))
+    );
     for absent in ["tools", "max_tokens", "response_format"] {
         assert!(v.get(absent).is_none(), "{absent} must not be sent");
     }
     assert_eq!(v["messages"][0]["role"], "system");
-    assert!(req.headers.contains(&format!("Bearer {KEY}")) || req.headers.to_lowercase().contains(&format!("bearer {}", KEY.to_lowercase())));
+    assert!(
+        req.headers.contains(&format!("Bearer {KEY}"))
+            || req.headers.to_lowercase().contains(&format!("bearer {}", KEY.to_lowercase()))
+    );
 }
 
 #[test]
 fn wrong_then_right_on_retry_without_echoing_the_wrong_answer() {
-    let srv = FakeModel::start(vec![Resp::Content("{\"choice\": \"S3cret!xyz là đáp án\"}".into()), Resp::Content("{\"choice\": 1}".into())]);
+    let srv = FakeModel::start(vec![
+        Resp::Content("{\"choice\": \"S3cret!xyz là đáp án\"}".into()),
+        Resp::Content("{\"choice\": 1}".into()),
+    ]);
     let (r, logs) = ask(&client(&srv.base_url, 5000), &pick(3));
     assert_eq!(r, Ok(Outcome::Answer(Answer::Choice(1))));
     let reqs = srv.requests();
     assert_eq!(reqs.len(), 2);
     assert!(!reqs[1].body.contains("S3cret"), "retry must not resend the first answer");
-    assert!(reqs[1].json()["messages"].as_array().unwrap().iter().all(|m| m["role"] != "assistant" || !m["content"].as_str().unwrap().contains("S3cret")));
-    assert_eq!(reqs[1].last_user(), prompt::retry_message(Kind::PickElement, teach_core::model::parse::ParseError::NotAllowed));
+    assert!(
+        reqs[1].json()["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["role"] != "assistant" || !m["content"].as_str().unwrap().contains("S3cret"))
+    );
+    assert_eq!(
+        reqs[1].last_user(),
+        prompt::retry_message(Kind::PickElement, teach_core::model::parse::ParseError::NotAllowed)
+    );
     assert_eq!(logs.len(), 2);
     assert_eq!((logs[0].valid, logs[0].error), (false, Some("not_allowed")));
     assert!(logs[1].valid && logs[1].request.ends_with(&reqs[1].last_user()));
@@ -111,7 +140,8 @@ fn oversized_body_is_a_format_error() {
 
 #[test]
 fn timeout_is_unavailable() {
-    let srv = FakeModel::start(vec![Resp::Delay(Duration::from_secs(3), Box::new(Resp::Content("{\"choice\":1}".into())))]);
+    let srv =
+        FakeModel::start(vec![Resp::Delay(Duration::from_secs(3), Box::new(Resp::Content("{\"choice\":1}".into())))]);
     let started = std::time::Instant::now();
     let (r, logs) = ask(&client(&srv.base_url, 500), &pick(2));
     assert_eq!(r, Err(ModelError::Unavailable("timeout")));
@@ -121,7 +151,12 @@ fn timeout_is_unavailable() {
 
 #[test]
 fn plain_http_to_other_hosts_is_refused_before_sending() {
-    let ep = |url: &str, allow| Endpoint { base_url: url.into(), model: "m".into(), timeout: Duration::from_secs(1), allow_plain_http: allow };
+    let ep = |url: &str, allow| Endpoint {
+        base_url: url.into(),
+        model: "m".into(),
+        timeout: Duration::from_secs(1),
+        allow_plain_http: allow,
+    };
     assert_eq!(Client::new(ep("http://llm.corp.local/v1", false), KEY.into()).unwrap_err(), ModelError::UrlRefused);
     assert!(Client::new(ep("http://llm.corp.local/v1", true), KEY.into()).is_ok());
     assert!(Client::new(ep("https://llm.corp.local/v1", false), KEY.into()).is_ok());
@@ -139,7 +174,8 @@ fn oversized_question_is_trimmed_or_not_sent() {
     }
     assert_eq!(ask(&c, &q).0, Ok(Outcome::Answer(Answer::Choice(1))));
     let req = &srv.requests()[0];
-    let chars: usize = req.json()["messages"].as_array().unwrap().iter().map(|m| m["content"].as_str().unwrap().chars().count()).sum();
+    let chars: usize =
+        req.json()["messages"].as_array().unwrap().iter().map(|m| m["content"].as_str().unwrap().chars().count()).sum();
     assert!(chars.div_ceil(4) <= prompt::MAX_TOKENS);
     let kept = prompt::count_options(&req.last_user());
     assert!(kept > 0 && kept < 40 && req.last_user().contains("\n1. Button \"Lưu 1 "));
@@ -155,7 +191,11 @@ fn oversized_question_is_trimmed_or_not_sent() {
 
 #[test]
 fn json_schema_is_sent_only_when_enabled_and_answer_is_still_parsed() {
-    let srv = FakeModel::start(vec![Resp::Content("{\"choice\": 2}".into()), Resp::Content("{\"choice\": 9}".into()), Resp::Content("{\"choice\": 1}".into())]);
+    let srv = FakeModel::start(vec![
+        Resp::Content("{\"choice\": 2}".into()),
+        Resp::Content("{\"choice\": 9}".into()),
+        Resp::Content("{\"choice\": 1}".into()),
+    ]);
     let (r, _) = ask(&client(&srv.base_url, 5000), &pick(3));
     assert_eq!(r.unwrap(), Outcome::Answer(Answer::Choice(2)));
     let (r, logs) = ask(&client(&srv.base_url, 5000).with_json_schema(true), &pick(3));

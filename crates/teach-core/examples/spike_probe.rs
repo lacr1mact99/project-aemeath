@@ -57,7 +57,8 @@ struct Ctx {
 }
 
 fn parse_args() -> Result<Args, String> {
-    let mut a = Args { url: String::new(), model: String::new(), proxy: None, n: 20, timeout: 30, allow_plain_http: false };
+    let mut a =
+        Args { url: String::new(), model: String::new(), proxy: None, n: 20, timeout: 30, allow_plain_http: false };
     let mut it = std::env::args().skip(1);
     while let Some(f) = it.next() {
         let mut val = |name: &str| it.next().ok_or(format!("{name} needs a value"));
@@ -84,7 +85,8 @@ fn scheme_host(url: &str) -> Option<(&str, String)> {
     if auth.contains('@') {
         return None; // no credentials in URL
     }
-    let host = auth.rsplit_once(':').map_or(auth, |(h, p)| if p.chars().all(|c| c.is_ascii_digit()) { h } else { auth });
+    let host =
+        auth.rsplit_once(':').map_or(auth, |(h, p)| if p.chars().all(|c| c.is_ascii_digit()) { h } else { auth });
     Some((scheme, host.to_ascii_lowercase()))
 }
 
@@ -112,7 +114,13 @@ fn classify(e: &ureq::Error) -> &'static str {
         E::InvalidProxyUrl => "proxy_error",
         E::HostNotFound => "dns_error",
         E::Rustls(_) | E::Tls(_) => "tls_error",
-        _ if d.contains("Certificate") || d.contains("certificate") || d.contains("Rustls") || d.contains("Unknown") && d.contains("Issuer") => "tls_error",
+        _ if d.contains("Certificate")
+            || d.contains("certificate")
+            || d.contains("Rustls")
+            || d.contains("Unknown") && d.contains("Issuer") =>
+        {
+            "tls_error"
+        }
         _ if d.to_lowercase().contains("proxy") => "proxy_error",
         _ => "network_error",
     }
@@ -149,7 +157,10 @@ impl Ctx {
         match res {
             Ok(mut resp) => {
                 let status = resp.status().as_u16();
-                let body = resp.body_mut().read_to_string().map_err(|e| format!("{}: {}", classify(&e), mask(&self.key, &e.to_string())))?;
+                let body = resp
+                    .body_mut()
+                    .read_to_string()
+                    .map_err(|e| format!("{}: {}", classify(&e), mask(&self.key, &e.to_string())))?;
                 Ok(Reply { status, body, ms: t.elapsed().as_millis() })
             }
             Err(e) => Err(format!("{}: {}", classify(&e), mask(&self.key, &e.to_string()))),
@@ -280,7 +291,10 @@ fn main() -> ExitCode {
         }
     }
     let key = std::env::var("TEACH_API_KEY").ok().filter(|k| !k.is_empty());
-    println!("api_key: {}", if key.is_some() { "TEACH_API_KEY set (hidden)" } else { "TEACH_API_KEY not set, no Authorization header" });
+    println!(
+        "api_key: {}",
+        if key.is_some() { "TEACH_API_KEY set (hidden)" } else { "TEACH_API_KEY not set, no Authorization header" }
+    );
     println!("url: {}  model: {}  n: {}  timeout: {}s", a.url, a.model, a.n, a.timeout);
 
     windows_proxy_info();
@@ -312,7 +326,13 @@ fn main() -> ExitCode {
     match ctx.chat("Reply with the single word: ok", None) {
         Ok(r) if (200..300).contains(&r.status) => {
             openai = message(&r.body).is_some_and(|m| m.get("content").is_some_and(Value::is_string));
-            println!("1 openai_compat: {} (HTTP {}, {} ms, choices[0].message.content {})", if openai { "yes" } else { "no" }, r.status, r.ms, if openai { "present" } else { "missing" });
+            println!(
+                "1 openai_compat: {} (HTTP {}, {} ms, choices[0].message.content {})",
+                if openai { "yes" } else { "no" },
+                r.status,
+                r.ms,
+                if openai { "present" } else { "missing" }
+            );
         }
         Ok(r) => println!("1 openai_compat: no — {}", ctx.fail_line(&r)),
         Err(e) => println!("1 openai_compat: no — {e}"),
@@ -332,10 +352,18 @@ fn main() -> ExitCode {
                 let m = message(&r.body);
                 let content = m.as_ref().and_then(|m| m["content"].as_str()).unwrap_or("");
                 tag |= content.contains("<think>") || content.contains("<thinking>");
-                field |= m.as_ref().is_some_and(|m| ["reasoning_content", "reasoning"].iter().any(|k| m.get(k).is_some_and(|v| !v.is_null() && v.as_str() != Some(""))));
+                field |= m.as_ref().is_some_and(|m| {
+                    ["reasoning_content", "reasoning"]
+                        .iter()
+                        .any(|k| m.get(k).is_some_and(|v| !v.is_null() && v.as_str() != Some("")))
+                });
                 match valid_choice(content) {
                     Ok(()) => ok += 1,
-                    Err(why) => println!("2 q{i:02}: INVALID ({why}) {} ms content={:?}", r.ms, content.chars().take(120).collect::<String>()),
+                    Err(why) => println!(
+                        "2 q{i:02}: INVALID ({why}) {} ms content={:?}",
+                        r.ms,
+                        content.chars().take(120).collect::<String>()
+                    ),
                 }
             }
             Ok(r) => println!("2 q{i:02}: {}", ctx.fail_line(&r)),
@@ -345,7 +373,13 @@ fn main() -> ExitCode {
     lat.sort_unstable();
     let (p50, p95) = (pct(&lat, 50.0), pct(&lat, 95.0));
     println!("2 json_one_line: {ok}/{} valid; latency over {} answered: p50={p50} ms p95={p95} ms", a.n, lat.len());
-    let thinking = if tag { "think_tag" } else if field { "reasoning_field" } else { "none" };
+    let thinking = if tag {
+        "think_tag"
+    } else if field {
+        "reasoning_field"
+    } else {
+        "none"
+    };
     println!("3 thinking: {thinking}");
 
     // 4. json_schema
@@ -356,7 +390,11 @@ fn main() -> ExitCode {
         Ok(r) if (200..300).contains(&r.status) => {
             let content = message(&r.body).and_then(|m| m["content"].as_str().map(str::to_string)).unwrap_or_default();
             let v = valid_choice(&content).is_ok();
-            println!("4 json_schema: {} (HTTP {})", if v { "yes" } else { "no (accepted but answer invalid)" }, r.status);
+            println!(
+                "4 json_schema: {} (HTTP {})",
+                if v { "yes" } else { "no (accepted but answer invalid)" },
+                r.status
+            );
             if v { "yes".to_string() } else { "no".to_string() }
         }
         Ok(r) => {

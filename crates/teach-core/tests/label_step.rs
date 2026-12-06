@@ -19,7 +19,12 @@ fn setup(script: Vec<Resp>) -> (FakeModel, Store, Client, Skill, std::path::Path
     let skill = Skill::from_yaml(FIXTURE).unwrap();
     store.create_skill(&skill.name, &skill).unwrap();
     let srv = FakeModel::start(script);
-    let ep = Endpoint { base_url: srv.base_url.clone(), model: "m".into(), timeout: Duration::from_secs(5), allow_plain_http: false };
+    let ep = Endpoint {
+        base_url: srv.base_url.clone(),
+        model: "m".into(),
+        timeout: Duration::from_secs(5),
+        allow_plain_http: false,
+    };
     (srv, store, Client::new(ep, "k".into()).unwrap(), skill, dir)
 }
 
@@ -44,7 +49,9 @@ fn labels_only_the_current_step_and_keeps_deterministic_label_on_failure() {
     let first = reqs[0].last_user();
     assert!(first.starts_with("THIS: type 8 characters into") && first.contains("LANGUAGE: vi"), "{first}");
     for r in &reqs {
-        assert!(!r.body.contains("Xin chào") && !r.body.contains("ghichu-test") && !r.body.contains(&before.description));
+        assert!(
+            !r.body.contains("Xin chào") && !r.body.contains("ghichu-test") && !r.body.contains(&before.description)
+        );
         let user = r.last_user();
         assert!(user.starts_with("THIS:") || user.starts_with("Invalid answer"), "{user}");
     }

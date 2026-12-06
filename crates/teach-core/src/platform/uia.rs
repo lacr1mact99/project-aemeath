@@ -76,11 +76,7 @@ pub fn run_with_policy<T>(policy: &Policy, mut f: impl FnMut() -> Result<T, UiaE
 }
 
 fn lift(e: uiautomation::Error) -> UiaError {
-    if e.code() == UIA_E_TIMEOUT as i32 {
-        UiaError::TargetUnresponsive
-    } else {
-        UiaError::Failed(e.to_string())
-    }
+    if e.code() == UIA_E_TIMEOUT as i32 { UiaError::TargetUnresponsive } else { UiaError::Failed(e.to_string()) }
 }
 
 fn call<T>(policy: &Policy, mut f: impl FnMut() -> uiautomation::Result<T>) -> Result<T, UiaError> {
@@ -163,16 +159,10 @@ impl Uia {
     pub fn find_all(&self, window: isize, condition: &Condition) -> Result<Vec<Element>, UiaError> {
         let root = call(&READ_POLICY, || self.auto.element_from_handle(HWND(window as _).into()))?;
         let mut uia_condition = self.auto.create_true_condition().map_err(lift)?;
-        let filters = [
-            (UIProperty::AutomationId, &condition.automation_id),
-            (UIProperty::Name, &condition.name),
-        ];
+        let filters = [(UIProperty::AutomationId, &condition.automation_id), (UIProperty::Name, &condition.name)];
         for (property, value) in filters {
             if let Some(v) = value {
-                let c = self
-                    .auto
-                    .create_property_condition(property, Variant::from(v.as_str()), None)
-                    .map_err(lift)?;
+                let c = self.auto.create_property_condition(property, Variant::from(v.as_str()), None).map_err(lift)?;
                 uia_condition = self.auto.create_and_condition(uia_condition, c).map_err(lift)?;
             }
         }
@@ -195,12 +185,11 @@ impl Element {
     pub fn info(&self) -> Result<ElementInfo, UiaError> {
         let el = &self.el;
         let rect = call(&READ_POLICY, || {
-            el.get_bounding_rectangle()
-                .map(|r| Some(Rect { left: r.get_left(), top: r.get_top(), right: r.get_right(), bottom: r.get_bottom() }))
+            el.get_bounding_rectangle().map(|r| {
+                Some(Rect { left: r.get_left(), top: r.get_top(), right: r.get_right(), bottom: r.get_bottom() })
+            })
         })?;
-        let selected = call_or_default(|| {
-            el.get_pattern::<UISelectionItemPattern>().and_then(|p| p.is_selected())
-        })?;
+        let selected = call_or_default(|| el.get_pattern::<UISelectionItemPattern>().and_then(|p| p.is_selected()))?;
         let checked = call_or_default(|| {
             el.get_pattern::<UITogglePattern>().and_then(|p| p.get_toggle_state()).map(|s| match s {
                 ToggleState::On => Some(true),
@@ -313,11 +302,8 @@ mod tests {
     use super::*;
     use std::cell::Cell;
 
-    const FAST: Policy = Policy {
-        timeout: Duration::from_millis(30),
-        retry_delay: Duration::from_millis(60),
-        retries: 1,
-    };
+    const FAST: Policy =
+        Policy { timeout: Duration::from_millis(30), retry_delay: Duration::from_millis(60), retries: 1 };
 
     #[test]
     fn success_first_try_no_retry() {

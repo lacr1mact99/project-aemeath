@@ -11,11 +11,11 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::engine::{Choice, PromptKind, PromptOutcome};
+use crate::platform::Desktop;
 use crate::platform::input::{Dispatch, MouseButton, Op};
 use crate::platform::keys::Combo;
 use crate::platform::uia::{self, ElementInfo, UiaError};
 use crate::platform::window::{FindResult, WindowInfo};
-use crate::platform::Desktop;
 use crate::skill::{self, Action, Placeholder, Skill, Step};
 use crate::store::{Budget, Store};
 
@@ -361,7 +361,14 @@ impl Runner<'_> {
     }
 
     fn progress(&self, state: RunState, rung: u8) {
-        self.host.progress(&Progress { state, step: self.step, rung, model_calls: 0, active: self.active(), op: self.op });
+        self.host.progress(&Progress {
+            state,
+            step: self.step,
+            rung,
+            model_calls: 0,
+            active: self.active(),
+            op: self.op,
+        });
     }
 
     fn stopped(&self) -> Flow<()> {
@@ -537,7 +544,10 @@ impl Runner<'_> {
                     return Ok(StepResult::Skipped);
                 }
                 Ok(_) => {}
-                Err(_) => return self.stuck(Stuck { step, window: None, reason: "target_unresponsive", accept_any: false }, rec),
+                Err(_) => {
+                    return self
+                        .stuck(Stuck { step, window: None, reason: "target_unresponsive", accept_any: false }, rec);
+                }
             }
         }
         self.missing_secrets(step)?;
@@ -560,7 +570,10 @@ impl Runner<'_> {
         rec.pre1 = match check::eval_all(self.d, &step.expect, None, inputs) {
             Ok(v) => v,
             Err(_) => {
-                return self.stuck(Stuck { step, window: window.as_ref(), reason: "target_unresponsive", accept_any: false }, rec);
+                return self.stuck(
+                    Stuck { step, window: window.as_ref(), reason: "target_unresponsive", accept_any: false },
+                    rec,
+                );
             }
         };
         let verifiable = check::can_verify(&rec.pre1);
@@ -600,10 +613,12 @@ impl Runner<'_> {
             };
             rec.selector = resolved.as_ref().map(|r| r.selector.clone());
             rec.rung = 3;
-            let pre2 = match check::eval_all(self.d, &step.expect, resolved.as_ref().and_then(|r| r.element.as_ref()), inputs) {
-                Ok(v) => v,
-                Err(_) => return self.stuck(stuck("target_unresponsive", !verifiable), rec),
-            };
+            let pre2 =
+                match check::eval_all(self.d, &step.expect, resolved.as_ref().and_then(|r| r.element.as_ref()), inputs)
+                {
+                    Ok(v) => v,
+                    Err(_) => return self.stuck(stuck("target_unresponsive", !verifiable), rec),
+                };
             let accept_any = !verifiable || check::all_true(&pre2);
             rec.pre2 = Some(pre2);
             if step.approval {
@@ -647,15 +662,18 @@ impl Runner<'_> {
             {
                 return self.stuck(stuck("target_unresponsive", accept_any), rec);
             }
-            let post = match check::eval_all(self.d, &step.expect, resolved.as_ref().and_then(|r| r.element.as_ref()), inputs) {
-                Ok(v) => v,
-                Err(_) => return self.stuck(stuck("target_unresponsive", accept_any), rec),
-            };
+            let post =
+                match check::eval_all(self.d, &step.expect, resolved.as_ref().and_then(|r| r.element.as_ref()), inputs)
+                {
+                    Ok(v) => v,
+                    Err(_) => return self.stuck(stuck("target_unresponsive", accept_any), rec),
+                };
             if check::all_true(&post) {
                 let pre2 = rec.pre2.as_deref().unwrap_or_default();
                 return Ok(if check::had_false(pre2) { StepResult::Verified } else { StepResult::ExecutedUnverified });
             }
-            let repeatable = matches!(step.action, Action::Scroll | Action::Wait) || (step.repeat_safe && !step.approval);
+            let repeatable =
+                matches!(step.action, Action::Scroll | Action::Wait) || (step.repeat_safe && !step.approval);
             let reason = if secret {
                 "secret_step"
             } else if !verifiable {
@@ -763,7 +781,10 @@ impl Runner<'_> {
         let title = wm.title_contains.as_ref().map(|t| skill::substitute(t, inputs));
         let w = match self.wait_window(wm, title.as_deref())? {
             Ok(w) => w,
-            Err(reason) => return self.stuck(Stuck { step, window: None, reason, accept_any: !check::can_verify(&rec.pre1) }, rec),
+            Err(reason) => {
+                return self
+                    .stuck(Stuck { step, window: None, reason, accept_any: !check::can_verify(&rec.pre1) }, rec);
+            }
         };
         self.window = Some(w.hwnd);
         let accept_any = !check::can_verify(&rec.pre1);
@@ -908,7 +929,9 @@ impl Runner<'_> {
         loop {
             self.tick()?;
             let now = self.clock.now();
-            if now.saturating_duration_since(same_since) >= STABLE_FOR || now.saturating_duration_since(started) >= STABLE_MAX {
+            if now.saturating_duration_since(same_since) >= STABLE_FOR
+                || now.saturating_duration_since(started) >= STABLE_MAX
+            {
                 return Ok(Ok(()));
             }
             self.clock.sleep(POLL);
@@ -974,7 +997,9 @@ pub fn mark_interrupted(store: &Store) -> usize {
         let Ok(runs) = fs::read_dir(skill_dir.path()) else { continue };
         for run in runs.filter_map(Result::ok) {
             let log = run.path().join("run.jsonl");
-            if needs_interrupted(&log) && store.append_jsonl(&log, &json!({"type": "result", "status": "interrupted"})).is_ok() {
+            if needs_interrupted(&log)
+                && store.append_jsonl(&log, &json!({"type": "result", "status": "interrupted"})).is_ok()
+            {
                 n += 1;
             }
         }

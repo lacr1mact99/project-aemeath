@@ -1,11 +1,11 @@
 //! Biên dịch bản ghi → skill nháp, tất định, không model (FR-009…FR-012, FR-054).
 use crate::fold;
 use crate::i18n::{self, Lang, Msg};
-use crate::skill::{Action, At, Condition, FieldError, Launch, Scroll, Selector, Skill, Step, WindowMatch};
 use crate::model::parse::Answer;
 use crate::model::prompt::{Question, label_this};
 use crate::model::redact::Redactor;
 use crate::model::{CallLog, Client, Outcome};
+use crate::skill::{Action, At, Condition, FieldError, Launch, Scroll, Selector, Skill, Step, WindowMatch};
 use crate::store::{Store, StoreError, UpdateError};
 use crate::trace::{ClipOp, ClipSource, ElementInfo, Event, EventKind, Uncertain, WindowInfo, read_events, read_meta};
 use std::collections::{HashMap, HashSet};
@@ -184,7 +184,12 @@ fn element_selector(name: &str, role: &str, automation_id: &str) -> Option<Selec
     Some(Selector { role: Some(role), name: Some(name), ..Default::default() })
 }
 
-fn target_selectors(el: Option<&ElementInfo>, ocr: Option<&str>, xy: Option<[f64; 2]>, fallback: [f64; 2]) -> Vec<Selector> {
+fn target_selectors(
+    el: Option<&ElementInfo>,
+    ocr: Option<&str>,
+    xy: Option<[f64; 2]>,
+    fallback: [f64; 2],
+) -> Vec<Selector> {
     let mut out = Vec::new();
     if let Some(e) = el {
         if let Some(id) = some(&e.automation_id) {
@@ -218,7 +223,8 @@ fn expect_from_state(state: &Event, before_title: &str, before_elems: &[Selector
     if !title.is_empty() && !fold(before_title).contains(&fold(title)) {
         conds.push(Condition::WindowTitleContains(title.to_string()));
     }
-    let elems: Vec<Selector> = new_elements.iter().filter_map(|e| element_selector(&e.name, &e.role, &e.automation_id)).collect();
+    let elems: Vec<Selector> =
+        new_elements.iter().filter_map(|e| element_selector(&e.name, &e.role, &e.automation_id)).collect();
     let mut seen: Vec<&Selector> = Vec::new();
     for s in &elems {
         if !before_elems.contains(s) && !seen.contains(&s) {
@@ -251,10 +257,20 @@ struct LabelLogLine<'a> {
 /// Gắn nhãn nền sau khi skill nháp đã được trả (FR-011): mỗi bước tối đa 1 lời gọi (+1 hỏi lại), chỉ gửi bước đó.
 /// Chỉ đặt `intent` khi bước cùng `id` còn và `intent` vẫn bằng nhãn tất định lúc bắt đầu; không đụng trường khác.
 /// Skill bị xoá → dừng ngay. Lỗi model → giữ nhãn tất định và dừng (các bước sau cũng sẽ lỗi). Trả số bước đã đổi nhãn.
-pub fn label_steps(store: &Store, name: &str, client: &Client, lang: Lang, budget: Duration) -> Result<usize, StoreError> {
+pub fn label_steps(
+    store: &Store,
+    name: &str,
+    client: &Client,
+    lang: Lang,
+    budget: Duration,
+) -> Result<usize, StoreError> {
     let started = Instant::now();
     let (skill, _) = store.load_skill(name)?;
-    let typed = skill.steps.iter().filter_map(|s| s.text.as_deref()).flat_map(|t| t.split("{{").map(|p| p.rsplit("}}").next().unwrap_or(p)));
+    let typed = skill
+        .steps
+        .iter()
+        .filter_map(|s| s.text.as_deref())
+        .flat_map(|t| t.split("{{").map(|p| p.rsplit("}}").next().unwrap_or(p)));
     let examples = skill.inputs.iter().map(|i| i.example.as_str());
     let redactor = Redactor::new(typed.chain(examples).collect::<Vec<_>>(), []);
     let mut changed = 0;
@@ -268,7 +284,8 @@ pub fn label_steps(store: &Store, name: &str, client: &Client, lang: Lang, budge
         struct Unchanged;
         let updated = match &outcome {
             Ok(Outcome::Answer(Answer::Intent(intent))) => match store.update_skill(name, |s| {
-                let st = s.steps.iter_mut().find(|st| st.id == step.id && st.intent == deterministic).ok_or(Unchanged)?;
+                let st =
+                    s.steps.iter_mut().find(|st| st.id == step.id && st.intent == deterministic).ok_or(Unchanged)?;
                 st.intent = intent.clone();
                 Ok(())
             }) {
@@ -361,7 +378,9 @@ fn build(events: &[Event], lang: Lang) -> Vec<Built> {
             EventKind::Hotkey { c, .. } => (c, Action::Hotkey, None),
         };
         let first_click = match &e.kind {
-            EventKind::Click { double: true, .. } if out.last().is_some_and(|b| b.step.action == Action::Click && !b.step.double) => {
+            EventKind::Click { double: true, .. }
+                if out.last().is_some_and(|b| b.step.action == Action::Click && !b.step.double) =>
+            {
                 prev_elems = std::mem::take(&mut elems_before_last);
                 out.pop()
             }
@@ -374,7 +393,11 @@ fn build(events: &[Event], lang: Lang) -> Vec<Built> {
         if seen_apps.insert(process.clone())
             && let Some(path) = some(&window.process_path)
         {
-            let wm = WindowMatch { process: clean(&window.process).to_string(), title_contains: None, process_path: Some(path.clone()) };
+            let wm = WindowMatch {
+                process: clean(&window.process).to_string(),
+                title_contains: None,
+                process_path: Some(path.clone()),
+            };
             let intent = i18n::text(lang, &Msg::Launch { app: short(clean(&window.process), MAX_LABEL_NAME) });
             let mut step = new_step(out.len() as u32 + 1, intent, Action::Launch, wm);
             step.launch = Some(Launch { path, args: Vec::new() });
@@ -436,7 +459,8 @@ fn build(events: &[Event], lang: Lang) -> Vec<Built> {
         elems_before_last = std::mem::replace(&mut prev_elems, elems);
 
         let op = clip.get(&e.t_ms).copied().or_else(|| step.keys.as_deref().and_then(key_op));
-        let (first_shots, first_unknown_clip) = first_click.map_or_else(Default::default, |b| (b.shots, b.unknown_clip));
+        let (first_shots, first_unknown_clip) =
+            first_click.map_or_else(Default::default, |b| (b.shots, b.unknown_clip));
         let shots = first_shots
             .into_iter()
             .chain(c.shot_before.iter().filter(|_| !c.uncertain.contains(&Uncertain::ShotBefore)).cloned())

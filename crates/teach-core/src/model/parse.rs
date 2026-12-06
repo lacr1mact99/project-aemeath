@@ -174,7 +174,10 @@ mod tests {
 
     #[test]
     fn strips_thinking_and_extra_text() {
-        assert_eq!(parse(PickElement, "<think>maybe {\"choice\": 1}</think>Answer: {\"choice\": 3} ok", 3), Ok(Answer::Choice(3)));
+        assert_eq!(
+            parse(PickElement, "<think>maybe {\"choice\": 1}</think>Answer: {\"choice\": 3} ok", 3),
+            Ok(Answer::Choice(3))
+        );
         assert_eq!(parse(PickElement, "<thinking>x</thinking>{\"choice\":\"none\"}", 3), Ok(Answer::NoChoice));
         assert_eq!(parse(PickElement, "<think>never closed {\"choice\": 1}", 3), Err(ParseError::NoJson));
         assert_eq!(first_json_object(r#"x {"a":"}{","b":{"c":1}} y"#), Some(r#"{"a":"}{","b":{"c":1}}"#));

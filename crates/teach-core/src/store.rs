@@ -170,7 +170,8 @@ impl Store {
     pub fn open_with_pointer(default_root: &Path) -> Result<Store, StoreError> {
         match fs::read_to_string(default_root.join("location.yaml")) {
             Ok(s) => {
-                let l: Location = serde_saphyr::from_str(&s).map_err(|_| StoreError::Invalid("location.yaml".into()))?;
+                let l: Location =
+                    serde_saphyr::from_str(&s).map_err(|_| StoreError::Invalid("location.yaml".into()))?;
                 Ok(Store::open(l.data_dir))
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Store::open(default_root)),
@@ -263,7 +264,11 @@ impl Store {
             let replace = || {
                 // SAFETY: cả hai chuỗi kết thúc NUL và sống qua lời gọi.
                 unsafe {
-                    MoveFileExW(PCWSTR(a.as_ptr()), PCWSTR(b.as_ptr()), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+                    MoveFileExW(
+                        PCWSTR(a.as_ptr()),
+                        PCWSTR(b.as_ptr()),
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+                    )
                 }
                 .map_err(|e| io::Error::from_raw_os_error(e.code().0 & 0xFFFF))
             };
@@ -384,7 +389,8 @@ impl Store {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Settings::default()),
             Err(e) => return Err(io_err(e)),
         };
-        let s: Settings = serde_saphyr::from_str(&text).map_err(|_| StoreError::Invalid("settings.yaml: unknown or invalid field".into()))?;
+        let s: Settings = serde_saphyr::from_str(&text)
+            .map_err(|_| StoreError::Invalid("settings.yaml: unknown or invalid field".into()))?;
         if s.version != 1 {
             return Err(StoreError::Invalid("settings.yaml: unsupported version".into()));
         }
@@ -467,7 +473,14 @@ impl Default for Settings {
 
 impl Default for ModelSettings {
     fn default() -> Self {
-        ModelSettings { base_url: String::new(), name: String::new(), timeout_seconds: 30, data_notice_accepted: false, allow_plain_http: false, use_json_schema: false }
+        ModelSettings {
+            base_url: String::new(),
+            name: String::new(),
+            timeout_seconds: 30,
+            data_notice_accepted: false,
+            allow_plain_http: false,
+            use_json_schema: false,
+        }
     }
 }
 

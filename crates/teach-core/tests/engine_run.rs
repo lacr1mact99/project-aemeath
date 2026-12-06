@@ -11,11 +11,11 @@ use std::time::{Duration, Instant};
 use support::{FakeDesktop, FakeElement};
 use teach_core::engine::*;
 use teach_core::i18n::ErrorCode;
+use teach_core::platform::Rect;
 use teach_core::platform::hooks::{Signal, StopSource};
 use teach_core::platform::input::Op;
 use teach_core::platform::uia::ElementInfo;
 use teach_core::platform::window::WindowInfo;
-use teach_core::platform::Rect;
 use teach_core::runner::{CancelReason, Outcome, SystemClock};
 use teach_core::skill::Skill;
 use teach_core::store::Store;
@@ -25,7 +25,11 @@ static SEQ: AtomicU32 = AtomicU32::new(0);
 struct Tmp(PathBuf);
 impl Tmp {
     fn new() -> Tmp {
-        let p = std::env::temp_dir().join(format!("teach-engine-run-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+        let p = std::env::temp_dir().join(format!(
+            "teach-engine-run-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
         fs::create_dir_all(&p).unwrap();
         Tmp(p)
     }
@@ -50,7 +54,14 @@ fn notepad() -> Arc<FakeDesktop> {
     });
     d.add_element(FakeElement {
         window: 1,
-        info: ElementInfo { name: "Save".into(), role: "Button".into(), automation_id: "save".into(), rect: Some(SAVE), enabled: true, ..Default::default() },
+        info: ElementInfo {
+            name: "Save".into(),
+            role: "Button".into(),
+            automation_id: "save".into(),
+            rect: Some(SAVE),
+            enabled: true,
+            ..Default::default()
+        },
         value: None,
         password: Some(false),
     });
@@ -91,7 +102,13 @@ fn rig(desktop: Arc<FakeDesktop>, skill_yaml: &str) -> Rig {
     let factory: RunEnvFactory = Arc::new(move |_| {
         let (tx, rx) = mpsc::channel();
         *s2.lock().unwrap() = Some(tx);
-        Ok(RunEnv { desktop: Box::new((*desktop).clone()), gate: desktop.shared_gate(), signals: rx, clock: Box::new(SystemClock), keep: Box::new(()) })
+        Ok(RunEnv {
+            desktop: Box::new((*desktop).clone()),
+            gate: desktop.shared_gate(),
+            signals: rx,
+            clock: Box::new(SystemClock),
+            keep: Box::new(()),
+        })
     });
     let lock = format!("Local\\teach-engine-run-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed));
     let (engine, rx) = Engine::with_run_env(store, &lock, factory).unwrap();
@@ -128,7 +145,10 @@ fn wait_idle(e: &Engine) {
 #[test]
 fn missing_input_is_invalid_with_example() {
     let r = rig(notepad(), SKILL);
-    let err = r.engine.call(Command::StartRun { name: "demo".into(), inputs: HashMap::new(), trigger: Trigger::Manual }).unwrap_err();
+    let err = r
+        .engine
+        .call(Command::StartRun { name: "demo".into(), inputs: HashMap::new(), trigger: Trigger::Manual })
+        .unwrap_err();
     assert_eq!(err.code, ErrorCode::Invalid);
     assert_eq!(err.fields[0].field, "inputs.file");
     assert!(err.message.contains("file=a.txt"));
@@ -143,7 +163,8 @@ fn disk_full_is_refused() {
     let d = notepad();
     let factory: RunEnvFactory = Arc::new(move |_| unreachable!("{:?}", d.events()));
     let (engine, _rx) = Engine::with_run_env(store, "Local\\teach-engine-run-disk", factory).unwrap();
-    let err = engine.call(Command::StartRun { name: "demo".into(), inputs: inputs(), trigger: Trigger::Manual }).unwrap_err();
+    let err =
+        engine.call(Command::StartRun { name: "demo".into(), inputs: inputs(), trigger: Trigger::Manual }).unwrap_err();
     assert_eq!(err.code, ErrorCode::Io);
     assert!(err.message.contains("disk_full"));
 }
@@ -160,7 +181,9 @@ fn successful_run_emits_events_and_log() {
     wait_idle(&r.engine);
     let Reply::Runs(runs) = r.engine.call(Command::ListRuns { name: "demo".into() }).unwrap() else { panic!() };
     assert_eq!((runs[0].status.as_deref(), runs[0].trigger.as_str()), (Some("succeeded"), "trial"));
-    let Reply::RunLog(lines) = r.engine.call(Command::GetRunLog { name: "demo".into(), run_id }).unwrap() else { panic!() };
+    let Reply::RunLog(lines) = r.engine.call(Command::GetRunLog { name: "demo".into(), run_id }).unwrap() else {
+        panic!()
+    };
     assert_eq!(lines[0]["type"], "header");
     assert_eq!(lines.last().unwrap()["status"], "succeeded");
     let bad = r.engine.call(Command::GetRunLog { name: "demo".into(), run_id: "..\\..\\x".into() }).unwrap_err();

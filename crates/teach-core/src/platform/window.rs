@@ -124,7 +124,12 @@ fn process_path(pid: u32) -> Option<String> {
 fn frame_rect(h: HWND) -> Option<RECT> {
     let mut r = RECT::default();
     unsafe {
-        let dwm = DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, (&mut r as *mut RECT).cast(), size_of::<RECT>() as u32);
+        let dwm = DwmGetWindowAttribute(
+            h,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&mut r as *mut RECT).cast(),
+            size_of::<RECT>() as u32,
+        );
         if dwm.is_err() {
             GetWindowRect(h, &mut r).ok()?;
         }
@@ -151,7 +156,8 @@ fn info(h: HWND) -> Option<WindowInfo> {
         let mut pid = 0u32;
         GetWindowThreadProcessId(h, Some(&mut pid));
         let process_path = process_path(pid).unwrap_or_default();
-        let process = Path::new(&process_path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let process =
+            Path::new(&process_path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let r = frame_rect(h)?;
         Some(WindowInfo {
             hwnd: h.0 as isize,

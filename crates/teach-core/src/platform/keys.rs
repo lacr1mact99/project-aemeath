@@ -35,7 +35,8 @@ const NAMED: [(&str, u16); 32] = [
     ("'", 0xDE),
 ];
 
-const ALIASES: [(&str, u16); 7] = [("Escape", 0x1B), ("Return", 0x0D), ("Del", 0x2E), ("Ins", 0x2D), ("PgUp", 0x21), ("PgDn", 0x22), ("Menu", 0x5D)];
+const ALIASES: [(&str, u16); 7] =
+    [("Escape", 0x1B), ("Return", 0x0D), ("Del", 0x2E), ("Ins", 0x2D), ("PgUp", 0x21), ("PgDn", 0x22), ("Menu", 0x5D)];
 
 const BRACKETS: [(&str, u16); 3] = [("[", 0xDB), ("\\", 0xDC), ("]", 0xDD)];
 
@@ -171,7 +172,17 @@ mod tests {
 
     #[test]
     fn combos_round_trip() {
-        for s in ["Ctrl+Alt+Esc", "Ctrl+Alt+P", "Ctrl+S", "Alt+F4", "Ctrl+Shift+Num5", "Win+D", "Ctrl+Alt+Delete", "Shift+Tab", "Ctrl+]"] {
+        for s in [
+            "Ctrl+Alt+Esc",
+            "Ctrl+Alt+P",
+            "Ctrl+S",
+            "Alt+F4",
+            "Ctrl+Shift+Num5",
+            "Win+D",
+            "Ctrl+Alt+Delete",
+            "Shift+Tab",
+            "Ctrl+]",
+        ] {
             assert_eq!(Combo::parse(s).unwrap().to_string(), s);
         }
         assert_eq!(Combo::parse(" ctrl + alt + escape ").unwrap().to_string(), "Ctrl+Alt+Esc");

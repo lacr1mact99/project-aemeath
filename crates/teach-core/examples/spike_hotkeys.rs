@@ -19,21 +19,19 @@
 //!     lọt) rồi in `self-test: hook=a/N wm_hotkey=b/N`.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst};
-use std::sync::{mpsc, OnceLock};
+use std::sync::{OnceLock, mpsc};
 use std::time::{Duration, Instant};
-use windows::core::{w, BOOL};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::HiDpi::{
-    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-};
+use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
-    VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_MENU,
+    GetAsyncKeyState, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VIRTUAL_KEY, VK_CONTROL,
+    VK_ESCAPE, VK_MENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{BOOL, w};
 
 const NAMES: [&str; 3] = ["Ctrl+Alt+Esc", "Ctrl+Alt+P", "Ctrl+Alt+S"];
 const VKS: [u32; 3] = [0x1B, 0x50, 0x53];
@@ -112,12 +110,20 @@ fn send_combo() {
     let key = |vk: VIRTUAL_KEY, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
-            ki: KEYBDINPUT { wVk: vk, dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, ..Default::default() },
+            ki: KEYBDINPUT {
+                wVk: vk,
+                dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                ..Default::default()
+            },
         },
     };
     let seq = [
-        key(VK_CONTROL, false), key(VK_MENU, false), key(VK_ESCAPE, false),
-        key(VK_ESCAPE, true), key(VK_MENU, true), key(VK_CONTROL, true),
+        key(VK_CONTROL, false),
+        key(VK_MENU, false),
+        key(VK_ESCAPE, false),
+        key(VK_ESCAPE, true),
+        key(VK_MENU, true),
+        key(VK_CONTROL, true),
     ];
     unsafe { SendInput(&seq, size_of::<INPUT>() as i32) };
 }
@@ -155,8 +161,18 @@ fn main() {
         };
         RegisterClassExW(&wc);
         let hwnd = CreateWindowExW(
-            WINDOW_EX_STYLE(0), class, w!(""), WINDOW_STYLE(0), 0, 0, 0, 0,
-            Some(HWND_MESSAGE), None, hinst, None,
+            WINDOW_EX_STYLE(0),
+            class,
+            w!(""),
+            WINDOW_STYLE(0),
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            hinst,
+            None,
         );
         let registered = match &hwnd {
             Ok(_) if no_hotkey => false,
@@ -229,7 +245,11 @@ fn main() {
             println!(
                 "{} {:<9} {:<12} #{} (hook->in {} us, injected={})",
                 chrono::Local::now().format("%H:%M:%S%.3f"),
-                path, NAMES[i], counts[p][i], now_us() - t_us, inj
+                path,
+                NAMES[i],
+                counts[p][i],
+                now_us() - t_us,
+                inj
             );
         }
     }
@@ -248,7 +268,10 @@ fn main() {
     }
     println!(
         "hook swallowed: down={} up={} injected_combos={} esc_passthru={}",
-        SWALLOWED_DOWN.load(SeqCst), SWALLOWED_UP.load(SeqCst), injected, passthru
+        SWALLOWED_DOWN.load(SeqCst),
+        SWALLOWED_UP.load(SeqCst),
+        injected,
+        passthru
     );
     if self_test > 0 {
         println!("self-test: hook={}/{self_test} wm_hotkey={}/{self_test}", counts[0][0], counts[1][0]);

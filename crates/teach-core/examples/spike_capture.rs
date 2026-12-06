@@ -164,7 +164,12 @@ fn save(img: RgbaImage, dir: &Path, name: &str, ms: u128) {
     let (w, h) = img.dimensions();
     let img = if w.max(h) > MAX_EDGE {
         let s = MAX_EDGE as f32 / w.max(h) as f32;
-        image::imageops::resize(&img, (w as f32 * s).round() as u32, (h as f32 * s).round() as u32, FilterType::Triangle)
+        image::imageops::resize(
+            &img,
+            (w as f32 * s).round() as u32,
+            (h as f32 * s).round() as u32,
+            FilterType::Triangle,
+        )
     } else {
         img
     };
@@ -197,9 +202,7 @@ fn main() {
     let mine: Vec<&Win> = wins
         .iter()
         .filter(|w| {
-            exe_of(w.pid)
-                .and_then(|p| p.rsplit('\\').next().map(|n| n.eq_ignore_ascii_case(&args[1])))
-                .unwrap_or(false)
+            exe_of(w.pid).and_then(|p| p.rsplit('\\').next().map(|n| n.eq_ignore_ascii_case(&args[1]))).unwrap_or(false)
         })
         .collect();
     // target = largest un-owned, titled window of the process
@@ -251,7 +254,10 @@ fn main() {
     println!("xcap:");
     let xw = xcap::Window::all().ok().and_then(|v| {
         let same = |w: &&xcap::Window| w.pid().ok() == Some(target.pid);
-        v.iter().find(|w| same(w) && w.title().ok().as_deref() == Some(&target.title)).or_else(|| v.iter().find(same)).cloned()
+        v.iter()
+            .find(|w| same(w) && w.title().ok().as_deref() == Some(&target.title))
+            .or_else(|| v.iter().find(same))
+            .cloned()
     });
     match xw {
         None => println!("  no xcap window matched pid {}", target.pid),

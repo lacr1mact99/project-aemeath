@@ -125,7 +125,11 @@ pub enum EventKind {
     },
     WindowFocus {},
     /// Chỉ thao tác, không bao giờ nội dung bộ nhớ tạm.
-    Clipboard { op: ClipOp, source: ClipSource, cause_t_ms: u64 },
+    Clipboard {
+        op: ClipOp,
+        source: ClipSource,
+        cause_t_ms: u64,
+    },
     State {
         after_t_ms: u64,
         focused_title: String,
@@ -161,12 +165,17 @@ impl Event {
                 if *secret && text.is_some() {
                     return Err("secret_with_text");
                 }
-                if *secret && c.element.as_ref().and_then(|e| e.rect).is_none() && (c.shot_before.is_some() || c.shot_after.is_some()) {
+                if *secret
+                    && c.element.as_ref().and_then(|e| e.rect).is_none()
+                    && (c.shot_before.is_some() || c.shot_after.is_some())
+                {
                     return Err("secret_shot_without_rect");
                 }
                 Ok(())
             }
-            EventKind::State { new_elements, .. } if new_elements.len() > MAX_NEW_ELEMENTS => Err("too_many_new_elements"),
+            EventKind::State { new_elements, .. } if new_elements.len() > MAX_NEW_ELEMENTS => {
+                Err("too_many_new_elements")
+            }
             _ => Ok(()),
         }
     }
@@ -279,7 +288,12 @@ mod tests {
             assert!(ev.check().is_err(), "{l}");
         }
         // clipboard có nội dung → trường lạ
-        assert!(serde_json::from_str::<Event>(r#"{"t_ms":1,"kind":"clipboard","op":"copy","source":"menu","cause_t_ms":0,"text":"x"}"#).is_err());
+        assert!(
+            serde_json::from_str::<Event>(
+                r#"{"t_ms":1,"kind":"clipboard","op":"copy","source":"menu","cause_t_ms":0,"text":"x"}"#
+            )
+            .is_err()
+        );
     }
 
     #[test]

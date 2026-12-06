@@ -252,7 +252,9 @@ impl Client {
         let message = serde_json::from_str::<Value>(&text).ok().and_then(|v| v.pointer("/choices/0/message").cloned());
         let content = message.as_ref().and_then(|m| m.get("content")).and_then(Value::as_str).map(str::to_owned);
         let field = message.as_ref().is_some_and(|m| {
-            ["reasoning_content", "reasoning", "thinking"].iter().any(|k| m.get(*k).is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty())))
+            ["reasoning_content", "reasoning", "thinking"]
+                .iter()
+                .any(|k| m.get(*k).is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty())))
         });
         let thinking = match &content {
             Some(c) if c.contains("<think>") || c.contains("<thinking>") => Thinking::Tag,
@@ -396,7 +398,12 @@ mod tests {
 
     #[test]
     fn client_never_debug_prints_key() {
-        let ep = Endpoint { base_url: "https://x/v1".into(), model: "m".into(), timeout: Duration::from_secs(1), allow_plain_http: false };
+        let ep = Endpoint {
+            base_url: "https://x/v1".into(),
+            model: "m".into(),
+            timeout: Duration::from_secs(1),
+            allow_plain_http: false,
+        };
         let c = Client::new(ep, "S3cret!xyz".into()).unwrap();
         assert!(!format!("{c:?}").contains("S3cret"));
     }

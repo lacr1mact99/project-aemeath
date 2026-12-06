@@ -1,15 +1,15 @@
 //! Bề mặt điều khiển (contracts/control-surface.md): `Engine::call(Command) -> Reply`, sự kiện qua `Receiver<Event>`.
+use crate::compiler::{self, CompileError};
 use crate::eval::{self, Report};
 use crate::i18n::{self, ErrorCode, Msg};
-use crate::compiler::{self, CompileError};
 use crate::model::{Client, ModelError, Purpose};
+use crate::platform::Desktop;
 use crate::platform::hooks::{self, Hooks, Signal};
 use crate::platform::input::Gate;
-use crate::platform::Desktop;
-use crate::runner::{self, CancelReason, Clock, Interrupt, Outcome, Progress};
 use crate::platform::keys::Combo;
 use crate::platform::{SystemDesktop, window};
 use crate::recorder::{self, Note, PauseReason, Warning};
+use crate::runner::{self, CancelReason, Clock, Interrupt, Outcome, Progress};
 use crate::secrets::{self, Account};
 use crate::skill::{self, FieldError, Skill, Status};
 use crate::store::{Settings, Store, StoreError};
@@ -21,8 +21,8 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::thread;
 use std::time::Duration;
@@ -45,12 +45,28 @@ impl fmt::Debug for Secret {
 #[derive(Debug)]
 pub enum Command {
     ListSkills,
-    GetSkill { name: String },
-    SaveSkill { name: String, skill: Box<Skill>, revision: String },
-    AnswerPrompt { id: PromptId, choice: Choice },
-    SetSecret { key: String, value: Secret },
-    DeleteSecret { key: String },
-    SecretExists { key: String },
+    GetSkill {
+        name: String,
+    },
+    SaveSkill {
+        name: String,
+        skill: Box<Skill>,
+        revision: String,
+    },
+    AnswerPrompt {
+        id: PromptId,
+        choice: Choice,
+    },
+    SetSecret {
+        key: String,
+        value: Secret,
+    },
+    DeleteSecret {
+        key: String,
+    },
+    SecretExists {
+        key: String,
+    },
     GetSettings,
     SaveSettings(Box<Settings>),
     SetApiKey(Secret),
@@ -59,23 +75,38 @@ pub enum Command {
     AcceptDataNotice,
     TestConnection,
     /// Đổi thư mục dữ liệu (FR-038); có hiệu lực ở lần mở lõi sau.
-    SetDataDir { path: PathBuf },
+    SetDataDir {
+        path: PathBuf,
+    },
     /// Chạy bộ câu hỏi mẫu trên luồng worker; tiến độ qua `eval_progress` / `eval_done`.
     RunEval,
     /// FR-001: `goal` bắt buộc, ≤ 500 ký tự; `busy` khi đang ghi/chạy ở bất kỳ tiến trình nào trong phiên.
-    StartRecording { goal: String },
+    StartRecording {
+        goal: String,
+    },
     PauseRecording,
     ResumeRecording,
     /// Dừng (nếu còn ghi), chờ biên dịch: `Reply::Text(tên skill)` hoặc `Reply::NoSteps`.
     StopRecording,
     /// FR-054: xoá thư mục trace gốc của skill, đặt `source_trace: null`, không đổi `status`.
-    DeleteTrace { name: String },
+    DeleteTrace {
+        name: String,
+    },
     /// `Reply::Text(run_id)`; thiếu input → `invalid` (mỗi input thiếu một `FieldError` `inputs.<tên>`).
-    StartRun { name: String, inputs: HashMap<String, String>, trigger: Trigger },
+    StartRun {
+        name: String,
+        inputs: HashMap<String, String>,
+        trigger: Trigger,
+    },
     /// Huỷ lần chạy đang diễn ra: `cancelled(user)`.
     StopRun,
-    ListRuns { name: String },
-    GetRunLog { name: String, run_id: String },
+    ListRuns {
+        name: String,
+    },
+    GetRunLog {
+        name: String,
+        run_id: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,10 +182,17 @@ fn system_run_env(settings: &Settings) -> Result<RunEnv, String> {
     let gate = Arc::new(Gate::system());
     let desktop = SystemDesktop::new(Arc::clone(&gate)).map_err(|e| e.to_string())?;
     let h = &settings.hotkeys;
-    let (hooks, signals) = Hooks::start(Arc::clone(&gate), hooks::bindings_from(&h.emergency_stop, &h.record_pause, &h.record_stop))
-        .map_err(|e| format!("hooks: {e:?}"))?;
+    let (hooks, signals) =
+        Hooks::start(Arc::clone(&gate), hooks::bindings_from(&h.emergency_stop, &h.record_pause, &h.record_stop))
+            .map_err(|e| format!("hooks: {e:?}"))?;
     hooks.set_watching(true);
-    Ok(RunEnv { desktop: Box::new(desktop), gate, signals, clock: Box::new(runner::SystemClock), keep: Box::new(hooks) })
+    Ok(RunEnv {
+        desktop: Box::new(desktop),
+        gate,
+        signals,
+        clock: Box::new(runner::SystemClock),
+        keep: Box::new(hooks),
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -526,7 +564,11 @@ impl Engine {
     }
 
     /// Như `with_worker_lock`, với desktop/hook do `run_env` tạo cho mỗi lần chạy (test dùng `FakeDesktop`).
-    pub fn with_run_env(store: Store, worker_lock: &str, run_env: RunEnvFactory) -> Result<(Engine, Receiver<Event>), EngineError> {
+    pub fn with_run_env(
+        store: Store,
+        worker_lock: &str,
+        run_env: RunEnvFactory,
+    ) -> Result<(Engine, Receiver<Event>), EngineError> {
         let settings = store.load_settings().map_err(|e| store_error(i18n::Lang::default_from_windows(), e))?;
         let (tx, rx) = mpsc::channel();
         let inner = Inner {
@@ -597,7 +639,9 @@ impl Engine {
                 secrets::set(Account::ModelApiKey, &value.0).map_err(|e| self.secret_error(e))?;
                 Ok(Reply::Done)
             }
-            Command::ApiKeySet => secrets::exists(Account::ModelApiKey).map(Reply::Bool).map_err(|e| self.secret_error(e)),
+            Command::ApiKeySet => {
+                secrets::exists(Account::ModelApiKey).map(Reply::Bool).map_err(|e| self.secret_error(e))
+            }
             Command::DataNotice => {
                 let s = self.settings();
                 Ok(Reply::Text(i18n::data_notice(s.language, s.model.base_url.starts_with("http://"))))
@@ -611,7 +655,8 @@ impl Engine {
                 self.store_settings(s).map(|()| Reply::Done)
             }
             Command::TestConnection => {
-                let client = Client::from_settings(&self.settings().model, Purpose::Synthetic).map_err(|e| self.model_error(e))?;
+                let client = Client::from_settings(&self.settings().model, Purpose::Synthetic)
+                    .map_err(|e| self.model_error(e))?;
                 self.start_job(Activity::TestingConnection, move |e| {
                     let result = client.test_connection().map_err(|err| e.model_error(err));
                     e.emit(Event::ConnectionTested(result));
@@ -656,7 +701,8 @@ impl Engine {
         let missing: Vec<&skill::Input> =
             skill.inputs.iter().filter(|i| inputs.get(&i.name).is_none_or(|v| v.is_empty())).collect();
         let unknown = inputs.keys().filter(|k| !skill.inputs.iter().any(|i| &i.name == *k));
-        let mut fields: Vec<FieldError> = missing.iter().map(|i| field(&format!("inputs.{}", i.name), "required")).collect();
+        let mut fields: Vec<FieldError> =
+            missing.iter().map(|i| field(&format!("inputs.{}", i.name), "required")).collect();
         fields.extend(unknown.map(|k| field(&format!("inputs.{k}"), "unknown")));
         if !fields.is_empty() {
             let mut err = self.invalid(fields);
@@ -681,7 +727,9 @@ impl Engine {
         }
         let (ready_tx, ready) = mpsc::sync_channel::<Result<(), String>>(1);
         let (name, id) = (name.to_owned(), run_id.clone());
-        self.start_job(Activity::Running { run_id: run_id.clone() }, move |e| e.run(&name, &id, skill, inputs, trigger, &ready_tx))?;
+        self.start_job(Activity::Running { run_id: run_id.clone() }, move |e| {
+            e.run(&name, &id, skill, inputs, trigger, &ready_tx)
+        })?;
         match ready.recv() {
             Ok(Ok(())) => Ok(run_id),
             Ok(Err(detail)) => Err(self.io_error(detail)),
@@ -690,7 +738,15 @@ impl Engine {
     }
 
     /// Luồng worker: desktop + hook, chạy, phát kết quả (nếu luồng tín hiệu chưa phát trước — dừng khẩn cấp).
-    fn run(&self, name: &str, run_id: &str, skill: Skill, inputs: HashMap<String, String>, trigger: Trigger, ready: &mpsc::SyncSender<Result<(), String>>) {
+    fn run(
+        &self,
+        name: &str,
+        run_id: &str,
+        skill: Skill,
+        inputs: HashMap<String, String>,
+        trigger: Trigger,
+        ready: &mpsc::SyncSender<Result<(), String>>,
+    ) {
         let settings = self.settings();
         let env = match (self.inner.run_env)(&settings) {
             Ok(env) => env,
@@ -806,7 +862,11 @@ impl Engine {
 
     fn pending_patch_count(&self, name: &str) -> usize {
         self.inner.store.load_skill(name).map_or(0, |(s, _)| {
-            s.steps.iter().flat_map(|st| st.target.iter().flatten()).filter(|t| t.patch.as_ref().is_some_and(|p| p.pending_review)).count()
+            s.steps
+                .iter()
+                .flat_map(|st| st.target.iter().flatten())
+                .filter(|t| t.patch.as_ref().is_some_and(|p| p.pending_review))
+                .count()
         })
     }
 
@@ -818,7 +878,8 @@ impl Engine {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(e) => return Err(StoreError::Io(e.to_string())),
         };
-        let mut ids: Vec<String> = entries.filter_map(Result::ok).filter_map(|e| e.file_name().into_string().ok()).collect();
+        let mut ids: Vec<String> =
+            entries.filter_map(Result::ok).filter_map(|e| e.file_name().into_string().ok()).collect();
         ids.sort_unstable_by(|a, b| b.cmp(a));
         Ok(ids
             .into_iter()
@@ -881,7 +942,9 @@ impl Engine {
         Ok(names
             .into_iter()
             .map(|name| match st.load_skill(&name) {
-                Ok((s, _)) => SkillSummary { status: Some(s.status()), description: s.description, steps: s.steps.len(), name },
+                Ok((s, _)) => {
+                    SkillSummary { status: Some(s.status()), description: s.description, steps: s.steps.len(), name }
+                }
                 Err(_) => SkillSummary { name, description: String::new(), status: None, steps: 0 },
             })
             .collect())
@@ -919,7 +982,12 @@ impl Engine {
         let mut release_set = extra.is_none();
         let dir = self.inner.store.root().join("eval");
         let mut user_files: Vec<PathBuf> = fs::read_dir(&dir)
-            .map(|rd| rd.filter_map(Result::ok).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jsonl")).collect())
+            .map(|rd| {
+                rd.filter_map(Result::ok)
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+                    .collect()
+            })
             .unwrap_or_default();
         user_files.sort();
         for f in user_files {
@@ -930,8 +998,9 @@ impl Engine {
         if let Some((source, text)) = extra {
             cases.extend(eval::parse_cases(&source, &text).map_err(bad)?);
         }
-        let report = eval::run(&client, &cases, release_set, &mut |done, total| self.emit(Event::EvalProgress { done, total }))
-            .map_err(|e| self.model_error(e))?;
+        let report =
+            eval::run(&client, &cases, release_set, &mut |done, total| self.emit(Event::EvalProgress { done, total }))
+                .map_err(|e| self.model_error(e))?;
         let json = serde_json::to_string_pretty(&report).map_err(|e| self.io_error(e.to_string()))?;
         let path = dir.join("results").join(eval::result_file_name(&report.model_name, Local::now()));
         self.inner.store.write_text(&path, &json).map_err(|e| store_error(self.lang(), e))?;
@@ -971,7 +1040,12 @@ impl Engine {
 
     /// Luồng worker: hook + desktop + recorder, rồi biên dịch. `ready` nhận kết quả khởi động.
     // ponytail: mỗi lần ghi khởi động hook riêng; runner (T085) sẽ cần hook sống suốt lần chạy — gom về một chủ khi đó.
-    fn record(&self, goal: String, rx: Receiver<recorder::Msg>, ready: &mpsc::SyncSender<Result<(), String>>) -> RecordingResult {
+    fn record(
+        &self,
+        goal: String,
+        rx: Receiver<recorder::Msg>,
+        ready: &mpsc::SyncSender<Result<(), String>>,
+    ) -> RecordingResult {
         let st = &self.inner.store;
         let gate = Arc::new(Gate::system());
         let desktop = match SystemDesktop::new(Arc::clone(&gate)) {
@@ -982,13 +1056,14 @@ impl Engine {
             }
         };
         let h = self.settings().hotkeys;
-        let (hooks, signals) = match Hooks::start(gate, hooks::bindings_from(&h.emergency_stop, &h.record_pause, &h.record_stop)) {
-            Ok(x) => x,
-            Err(e) => {
-                _ = ready.send(Err(format!("hooks: {e:?}")));
-                return Ok(None);
-            }
-        };
+        let (hooks, signals) =
+            match Hooks::start(gate, hooks::bindings_from(&h.emergency_stop, &h.record_pause, &h.record_stop)) {
+                Ok(x) => x,
+                Err(e) => {
+                    _ = ready.send(Err(format!("hooks: {e:?}")));
+                    return Ok(None);
+                }
+            };
         hooks.set_watching(true);
         let forward = {
             let (fwd_tx, fwd_rx) = mpsc::channel::<recorder::Msg>();
@@ -1016,17 +1091,32 @@ impl Engine {
         let free = || st.free_space_ok();
         let notify = |n: Note| {
             self.emit(match n {
-                Note::Recording { recorded_ms } => Event::RecordingState { state: RecordingState::Recording, recorded_ms },
-                Note::Paused { reason, recorded_ms } => Event::RecordingState { state: RecordingState::Paused(reason), recorded_ms },
+                Note::Recording { recorded_ms } => {
+                    Event::RecordingState { state: RecordingState::Recording, recorded_ms }
+                }
+                Note::Paused { reason, recorded_ms } => {
+                    Event::RecordingState { state: RecordingState::Paused(reason), recorded_ms }
+                }
                 Note::Warning { kind, t_ms } => Event::RecordingWarning { kind, t_ms },
             })
         };
         _ = ready.send(Ok(()));
-        let setup = recorder::Setup { dir: dir.clone(), id, goal, screen: Screen { width, height, scale }, free_space_ok: &free, notify: &notify, ignore_windows: window::console_windows() };
+        let setup = recorder::Setup {
+            dir: dir.clone(),
+            id,
+            goal,
+            screen: Screen { width, height, scale },
+            free_space_ok: &free,
+            notify: &notify,
+            ignore_windows: window::console_windows(),
+        };
         let outcome = recorder::record(&desktop, setup, &forward);
         drop(hooks);
         let outcome = outcome.map_err(|e| self.io_error(e.to_string()))?;
-        self.emit(Event::RecordingState { state: RecordingState::Stopped(outcome.stop_reason), recorded_ms: outcome.recorded_ms });
+        self.emit(Event::RecordingState {
+            state: RecordingState::Stopped(outcome.stop_reason),
+            recorded_ms: outcome.recorded_ms,
+        });
         match compiler::compile(st, &dir, self.lang()) {
             Ok(c) => Ok(Some(c.skill_name)),
             Err(CompileError::NoSteps) => Ok(None),
@@ -1059,7 +1149,9 @@ impl Engine {
     fn send_recording(&self, msg: recorder::Msg) -> Result<(), EngineError> {
         let ctl = lock(&self.inner.recording);
         match ctl.as_ref() {
-            Some(c) if self.activity() == Some(Activity::Recording) => c.tx.send(msg).map_err(|_| self.error(ErrorCode::Invalid)),
+            Some(c) if self.activity() == Some(Activity::Recording) => {
+                c.tx.send(msg).map_err(|_| self.error(ErrorCode::Invalid))
+            }
             _ => Err(self.error(ErrorCode::Invalid)),
         }
     }
@@ -1171,7 +1263,8 @@ impl Engine {
         timeout: Option<Duration>,
     ) -> PromptOutcome {
         let (tx, rx) = mpsc::channel();
-        let deadline = timeout.and_then(|t| TimeDelta::from_std(t).ok()).and_then(|d| Local::now().checked_add_signed(d));
+        let deadline =
+            timeout.and_then(|t| TimeDelta::from_std(t).ok()).and_then(|d| Local::now().checked_add_signed(d));
         let prompt = {
             let mut p = lock(&self.inner.prompts);
             p.last_id += 1;

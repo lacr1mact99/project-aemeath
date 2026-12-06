@@ -15,7 +15,10 @@ use crate::platform::ocr::OcrError;
 use crate::platform::uia::{Condition, UiaError};
 use crate::platform::window::WindowInfo as PlatformWindow;
 use crate::platform::{Desktop, Rect};
-use crate::trace::{self, ClipOp, ClipSource, Common, ElementInfo, Event, EventKind, Meta, NewElement, Screen, StopReason, Uncertain, WindowInfo};
+use crate::trace::{
+    self, ClipOp, ClipSource, Common, ElementInfo, Event, EventKind, Meta, NewElement, Screen, StopReason, Uncertain,
+    WindowInfo,
+};
 
 /// research.md §`RECORD_LAG_LIMIT_MS` (tạm 1000, đo lại với recorder thật).
 pub const RECORD_LAG_LIMIT_MS: u64 = 1000;
@@ -113,7 +116,12 @@ pub fn record(desktop: &dyn Desktop, setup: Setup, rx: &Receiver<Msg>) -> io::Re
     (setup.notify)(Note::Recording { recorded_ms: 0 });
     r.run();
     let recorded_ms = r.recorded().as_millis() as u64;
-    let outcome = Outcome { stop_reason: r.stop.unwrap_or(StopReason::User), events: r.events, paused_ms: r.paused_ms, recorded_ms };
+    let outcome = Outcome {
+        stop_reason: r.stop.unwrap_or(StopReason::User),
+        events: r.events,
+        paused_ms: r.paused_ms,
+        recorded_ms,
+    };
     let meta = Meta {
         id: setup.id.clone(),
         goal: setup.goal.clone(),
@@ -211,7 +219,12 @@ fn is_action(ev: &RawEvent) -> bool {
 }
 
 fn trace_window(w: &PlatformWindow) -> WindowInfo {
-    WindowInfo { title: w.title.clone(), process: w.process.clone(), process_path: w.process_path.clone(), rect: w.rect.to_xywh() }
+    WindowInfo {
+        title: w.title.clone(),
+        process: w.process.clone(),
+        process_path: w.process_path.clone(),
+        rect: w.rect.to_xywh(),
+    }
 }
 
 fn clip_op_of_keys(c: Combo) -> Option<ClipOp> {
@@ -282,9 +295,10 @@ impl Recorder<'_> {
                     self.pause(PauseReason::User);
                 }
             }
-            Msg::Signal(Signal::Session(SessionChange::Locked | SessionChange::RemoteDisconnected) | Signal::SecureDesktop(true)) => {
-                self.pause(PauseReason::SessionLocked)
-            }
+            Msg::Signal(
+                Signal::Session(SessionChange::Locked | SessionChange::RemoteDisconnected)
+                | Signal::SecureDesktop(true),
+            ) => self.pause(PauseReason::SessionLocked),
             Msg::Signal(Signal::InputGuardLost) => self.finish(StopReason::InputGuardLost),
             Msg::Signal(Signal::Input { event, foreground }) => self.on_input(event, foreground),
             Msg::Signal(_) => {}
@@ -309,7 +323,9 @@ impl Recorder<'_> {
         }
         self.pending.iter().any(|m| match m {
             Msg::Signal(Signal::Input { event, .. }) => is_action(event),
-            Msg::Signal(Signal::Hotkey(_) | Signal::Session(_) | Signal::SecureDesktop(true) | Signal::InputGuardLost) => true,
+            Msg::Signal(
+                Signal::Hotkey(_) | Signal::Session(_) | Signal::SecureDesktop(true) | Signal::InputGuardLost,
+            ) => true,
             Msg::Signal(_) => false,
             Msg::Pause | Msg::Resume | Msg::Stop => true,
         })
@@ -324,7 +340,8 @@ impl Recorder<'_> {
         self.pending.iter().any(|m| match m {
             Msg::Signal(Signal::Input { event: RawEvent::Button { down: true, .. }, .. }) => true,
             Msg::Signal(Signal::Input { event: RawEvent::Key { vk, down: true, .. }, .. }) => {
-                matches!(vk, 0x09 | 0x0D | 0x1B | 0x5B | 0x5C) || matches!(keys::modifier(*vk), Some(m) if m != Mods::SHIFT)
+                matches!(vk, 0x09 | 0x0D | 0x1B | 0x5B | 0x5C)
+                    || matches!(keys::modifier(*vk), Some(m) if m != Mods::SHIFT)
             }
             _ => false,
         })
@@ -441,7 +458,13 @@ impl Recorder<'_> {
             }
             return;
         }
-        let at = At { t_ms, time: ev.time(), fg, window: window.as_ref().map(trace_window), lag: u64::from(hooks::now_tick().wrapping_sub(ev.time())) };
+        let at = At {
+            t_ms,
+            time: ev.time(),
+            fg,
+            window: window.as_ref().map(trace_window),
+            lag: u64::from(hooks::now_tick().wrapping_sub(ev.time())),
+        };
         match ev {
             RawEvent::Key { vk, scan, .. } => self.on_key(vk, scan, at),
             RawEvent::Button { button, x, y, .. } => self.on_click(button, x, y, at),
@@ -451,7 +474,11 @@ impl Recorder<'_> {
 
     fn uncertain(&self, fg: isize, lag: u64) -> Vec<Uncertain> {
         let focus_moved = self.d.foreground().map(|w| w.hwnd) != Some(fg);
-        if lag > RECORD_LAG_LIMIT_MS || focus_moved { vec![Uncertain::Element, Uncertain::ShotBefore] } else { Vec::new() }
+        if lag > RECORD_LAG_LIMIT_MS || focus_moved {
+            vec![Uncertain::Element, Uncertain::ShotBefore]
+        } else {
+            Vec::new()
+        }
     }
 
     fn focus_event(&mut self, fg: isize, t_ms: u64, window: &Option<WindowInfo>) {
@@ -464,7 +491,9 @@ impl Recorder<'_> {
     fn lookup(&self, element: Result<crate::platform::ElementRef, UiaError>, fg: isize, lag: u64) -> Lookup {
         let uncertain = self.uncertain(fg, lag);
         let Ok(el) = element else { return Lookup { element: None, password_rect: None, uncertain } };
-        let Ok(info) = self.d.element_info(&el) else { return Lookup { element: None, password_rect: None, uncertain } };
+        let Ok(info) = self.d.element_info(&el) else {
+            return Lookup { element: None, password_rect: None, uncertain };
+        };
         let is_password = self.d.is_password(&el);
         let password_rect = if is_password != Some(false) { info.rect } else { None };
         let element = ElementInfo {
@@ -498,7 +527,10 @@ impl Recorder<'_> {
         } else {
             translate(&self.keystate, vk, scan, fg).filter(|t| !t.chars().any(char::is_control))
         };
-        if vk == VK_BACK && !mods.is_command() && self.typing.as_ref().is_some_and(|t| t.fg == fg && (t.secret || !t.text.is_empty())) {
+        if vk == VK_BACK
+            && !mods.is_command()
+            && self.typing.as_ref().is_some_and(|t| t.fg == fg && (t.secret || !t.text.is_empty()))
+        {
             if let Some(t) = self.typing.as_mut().filter(|t| !t.secret) {
                 t.text.pop();
             }
@@ -559,7 +591,13 @@ impl Recorder<'_> {
             (true, false) => self.shot(t.fg, t.seq, 'b', t.mask.as_slice()),
             _ => None,
         };
-        let c = Common { element: t.element, ocr_text: None, shot_before: t.shot_before, shot_after, uncertain: t.uncertain };
+        let c = Common {
+            element: t.element,
+            ocr_text: None,
+            shot_before: t.shot_before,
+            shot_after,
+            uncertain: t.uncertain,
+        };
         let kind = if t.secret {
             EventKind::Type { text: None, secret: true, length: None, c }
         } else {
@@ -579,9 +617,19 @@ impl Recorder<'_> {
         self.flush_typing(true);
         self.flush_scroll();
         self.focus_event(fg, t_ms, &window);
-        self.write(Event { t_ms, window: window.clone(), lag_ms: Some(lag), kind: EventKind::Hotkey { keys: combo.to_string(), c: Common::default() } });
+        self.write(Event {
+            t_ms,
+            window: window.clone(),
+            lag_ms: Some(lag),
+            kind: EventKind::Hotkey { keys: combo.to_string(), c: Common::default() },
+        });
         if let Some(op) = clip_op_of_keys(combo) {
-            self.write(Event { t_ms, window: window.clone(), lag_ms: None, kind: EventKind::Clipboard { op, source: ClipSource::Hotkey, cause_t_ms: t_ms } });
+            self.write(Event {
+                t_ms,
+                window: window.clone(),
+                lag_ms: None,
+                kind: EventKind::Clipboard { op, source: ClipSource::Hotkey, cause_t_ms: t_ms },
+            });
         }
         let state = self.wait_stable(fg);
         self.write_state(t_ms, state);
@@ -593,7 +641,10 @@ impl Recorder<'_> {
         self.flush_scroll();
         self.focus_event(fg, t_ms, &window);
         let double = self.last_click.is_some_and(|(b, px, py, pt)| {
-            b == button && time.wrapping_sub(pt) <= DOUBLE_CLICK_MS && (x - px).abs() <= DOUBLE_CLICK_PX && (y - py).abs() <= DOUBLE_CLICK_PX
+            b == button
+                && time.wrapping_sub(pt) <= DOUBLE_CLICK_MS
+                && (x - px).abs() <= DOUBLE_CLICK_PX
+                && (y - py).abs() <= DOUBLE_CLICK_PX
         });
         self.last_click = if double { None } else { Some((button, x, y, time)) };
         let found = self.lookup(self.d.element_at(x, y), fg, lag);
@@ -622,9 +673,19 @@ impl Recorder<'_> {
             MouseButton::Middle => "middle",
         };
         let c = Common { element: found.element, ocr_text, shot_before, shot_after, uncertain: found.uncertain };
-        self.write(Event { t_ms, window: window.clone(), lag_ms: Some(lag), kind: EventKind::Click { button: button_name.into(), x, y, double, c } });
+        self.write(Event {
+            t_ms,
+            window: window.clone(),
+            lag_ms: Some(lag),
+            kind: EventKind::Click { button: button_name.into(), x, y, double, c },
+        });
         if let Some(op) = menu_op {
-            self.write(Event { t_ms, window, lag_ms: None, kind: EventKind::Clipboard { op, source: ClipSource::Menu, cause_t_ms: t_ms } });
+            self.write(Event {
+                t_ms,
+                window,
+                lag_ms: None,
+                kind: EventKind::Clipboard { op, source: ClipSource::Menu, cause_t_ms: t_ms },
+            });
         }
         self.write_state(t_ms, state);
     }
@@ -632,12 +693,27 @@ impl Recorder<'_> {
     fn on_wheel(&mut self, delta: i32, horizontal: bool, x: i32, y: i32, at: At) {
         let At { t_ms, time, fg, window, lag } = at;
         self.flush_typing(true);
-        let merge = self.scroll.as_ref().is_some_and(|s| s.fg == fg && time.wrapping_sub(s.time) <= SCROLL_MERGE_MS && (s.dx != 0) == horizontal);
+        let merge = self
+            .scroll
+            .as_ref()
+            .is_some_and(|s| s.fg == fg && time.wrapping_sub(s.time) <= SCROLL_MERGE_MS && (s.dx != 0) == horizontal);
         if !merge {
             self.flush_scroll();
             self.focus_event(fg, t_ms, &window);
             let found = self.lookup(self.d.element_at(x, y), fg, lag);
-            self.scroll = Some(Scroll { t_ms, time, fg, window, element: found.element, dx: 0, dy: 0, x, y, lag, uncertain: found.uncertain });
+            self.scroll = Some(Scroll {
+                t_ms,
+                time,
+                fg,
+                window,
+                element: found.element,
+                dx: 0,
+                dy: 0,
+                x,
+                y,
+                lag,
+                uncertain: found.uncertain,
+            });
         }
         if let Some(s) = self.scroll.as_mut() {
             s.time = time;
@@ -659,7 +735,12 @@ impl Recorder<'_> {
     fn flush_scroll(&mut self) {
         let Some(s) = self.scroll.take() else { return };
         let c = Common { element: s.element, uncertain: s.uncertain, ..Common::default() };
-        self.write(Event { t_ms: s.t_ms, window: s.window, lag_ms: Some(s.lag), kind: EventKind::Scroll { dx: s.dx, dy: s.dy, x: s.x, y: s.y, c } });
+        self.write(Event {
+            t_ms: s.t_ms,
+            window: s.window,
+            lag_ms: Some(s.lag),
+            kind: EventKind::Scroll { dx: s.dx, dy: s.dy, x: s.x, y: s.y, c },
+        });
     }
 
     fn tree(&self, hwnd: isize) -> Option<HashSet<TreeKey>> {
@@ -756,7 +837,10 @@ mod tests {
 
     #[test]
     fn helpers() {
-        let items = vec![("Far".to_string(), Rect::from_xywh([500, 500, 10, 10])), ("Lưu".to_string(), Rect::from_xywh([95, 95, 10, 10]))];
+        let items = vec![
+            ("Far".to_string(), Rect::from_xywh([500, 500, 10, 10])),
+            ("Lưu".to_string(), Rect::from_xywh([95, 95, 10, 10])),
+        ];
         assert_eq!(nearest_text(&items, (100, 100)).as_deref(), Some("Lưu"));
         assert_eq!(clip_op_of_keys(Combo::parse("Ctrl+V").unwrap()), Some(ClipOp::Paste));
         assert_eq!(clip_op_of_keys(Combo::parse("Ctrl+Shift+V").unwrap()), None);
