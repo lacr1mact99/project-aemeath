@@ -400,7 +400,23 @@ impl Runner<'_> {
             self.progress(RunState::Running, 0);
             let started = self.clock.now();
             let mut rec = Record::default();
-            let result = self.step(step, &mut rec)?;
+            let result = match self.step(step, &mut rec) {
+                Ok(r) => r,
+                Err(end) => {
+                    let why = match &end {
+                        End::Failed(f) => f.code(),
+                        End::Cancelled(c) => c.code(),
+                    };
+                    self.log(json!({
+                        "type": "step", "step": step.id, "rung": rec.rung, "selector": rec.selector, "dispatch": rec.dispatch,
+                        "attempts": rec.attempts,
+                        "pre_expect": {"before_rung1": rec.pre1, "before_dispatch": rec.pre2},
+                        "result": "failed", "reason": why,
+                        "ms": self.clock.now().saturating_duration_since(started).as_millis() as u64,
+                    }));
+                    return Err(end);
+                }
+            };
             match result {
                 StepResult::Verified => self.counts.verified += 1,
                 StepResult::ExecutedUnverified => self.counts.executed_unverified += 1,
@@ -454,12 +470,23 @@ impl Runner<'_> {
                 return Err(End::Failed(crate::engine::fail_reason(kind, outcome).unwrap_or(FailReason::NoResponder)));
             }
         };
+        self.discard_touches()?;
         self.log(json!({"type": "resume", "step": self.step, "by": "user", "decision": choice.code()}));
         self.progress(RunState::Running, 0);
         if choice == Choice::Cancel {
             return Err(End::Cancelled(CancelReason::User));
         }
         Ok(choice)
+    }
+
+    /// Chạm/khoảng hở trong lúc chờ prompt là chính thao tác trả lời (bấm nút, gõ Enter): prompt đã bao trùm chúng.
+    fn discard_touches(&self) -> Flow<()> {
+        while let Some(i) = self.host.take_interrupt() {
+            if i == Interrupt::GuardLost {
+                return Err(End::Failed(FailReason::InputGuardLost));
+            }
+        }
+        Ok(())
     }
 
     /// FR-022, FR-053: dừng, mất hook, người dùng chạm, khoá phiên/UAC. `true` khi đã tạm dừng (mọi phê duyệt
@@ -551,7 +578,7 @@ impl Runner<'_> {
             rec.rung = 1;
             let resolved = match (&window, &step.target) {
                 (Some(w), Some(target)) if needs_target(step.action) => {
-                    match resolve::resolve(self.d, w, target, inputs, verifiable) {
+                    match resolve::resolve(self.d, w, target, inputs, verifiable && !secret) {
                         Ok(Resolve::Found(r)) => Some(r),
                         Ok(Resolve::NotFound | Resolve::Ambiguous) => {
                             let reason = if secret {
@@ -584,9 +611,9 @@ impl Runner<'_> {
                 if self.ask(PromptKind::Approval, context)? == Choice::Reject {
                     return Err(End::Failed(FailReason::Rejected));
                 }
-                if self.interrupts()? {
-                    continue;
-                }
+            }
+            if self.interrupts()? {
+                continue;
             }
             rec.attempts += 1;
             match self.dispatch(step, window.as_ref(), resolved.as_ref())? {
@@ -662,12 +689,15 @@ impl Runner<'_> {
             FindResult::Ambiguous(_) => return Ok(Err("window_ambiguous")),
             FindResult::NotFound => match &wm.process_path {
                 Some(path) => {
-                    self.op = Some("launch");
+                    self.set_op("launch");
                     if self.d.launch(path, &[]).is_err() {
                         self.stopped()?;
                         return Err(End::Failed(FailReason::LaunchFailed));
                     }
-                    self.wait_window(wm, title.as_deref())?
+                    match self.wait_window(wm, title.as_deref())? {
+                        Ok(w) => w,
+                        Err(reason) => return Ok(Err(reason)),
+                    }
                 }
                 None => return Ok(Err("window_not_found")),
             },
@@ -675,26 +705,35 @@ impl Runner<'_> {
         if self.d.is_elevated(w.hwnd) {
             return Ok(Err("target_elevated"));
         }
-        self.op = Some("activate");
+        self.set_op("activate");
         _ = self.d.bring_to_foreground(w.hwnd);
         self.stopped()?;
         Ok(Ok(w))
     }
 
-    fn wait_window(&self, wm: &skill::WindowMatch, title: Option<&str>) -> Flow<WindowInfo> {
+    /// Chờ đúng một cửa sổ khớp sau khi mở ứng dụng. Hết hạn: không có cửa sổ → `launch_failed`; còn nhiều cửa sổ
+    /// (ví dụ màn hình chờ + cửa sổ chính) → `Err("window_ambiguous")` để hỏi người dùng.
+    fn wait_window(&self, wm: &skill::WindowMatch, title: Option<&str>) -> Flow<Result<WindowInfo, &'static str>> {
         let until = self.clock.now() + LAUNCH_WAIT;
         loop {
             self.tick()?;
-            match self.d.find_window(&wm.process, title) {
-                FindResult::One(w) => return Ok(w),
-                FindResult::Ambiguous(mut ws) => return Ok(ws.swap_remove(0)),
-                FindResult::NotFound => {}
+            let found = self.d.find_window(&wm.process, title);
+            if let FindResult::One(w) = found {
+                return Ok(Ok(w));
             }
             if self.clock.now() >= until {
-                return Err(End::Failed(FailReason::LaunchFailed));
+                return match found {
+                    FindResult::Ambiguous(_) => Ok(Err("window_ambiguous")),
+                    _ => Err(End::Failed(FailReason::LaunchFailed)),
+                };
             }
             self.clock.sleep(POLL * 4);
         }
+    }
+
+    fn set_op(&mut self, op: &'static str) {
+        self.op = Some(op);
+        self.progress(RunState::Running, 0);
     }
 
     fn launch_step(&mut self, step: &Step, wm: &skill::WindowMatch, rec: &mut Record) -> Flow<StepResult> {
@@ -702,14 +741,18 @@ impl Runner<'_> {
         rec.pre1 = check::eval_all(self.d, &step.expect, None, inputs).unwrap_or_default();
         rec.pre2 = Some(rec.pre1.clone());
         let launch = step.launch.as_ref().expect("validate: launch has launch");
-        if step.approval {
-            let context = self.approval_context(step, None, None);
-            if self.ask(PromptKind::Approval, context)? == Choice::Reject {
-                return Err(End::Failed(FailReason::Rejected));
+        loop {
+            if step.approval {
+                let context = self.approval_context(step, None, None);
+                if self.ask(PromptKind::Approval, context)? == Choice::Reject {
+                    return Err(End::Failed(FailReason::Rejected));
+                }
+            }
+            if !self.interrupts()? || !step.approval {
+                break;
             }
         }
-        self.interrupts()?;
-        self.op = Some("launch");
+        self.set_op("launch");
         rec.rung = 3;
         rec.attempts = 1;
         if self.d.launch(&launch.path, &launch.args).is_err() {
@@ -718,7 +761,10 @@ impl Runner<'_> {
         }
         rec.dispatch = Some("sent");
         let title = wm.title_contains.as_ref().map(|t| skill::substitute(t, inputs));
-        let w = self.wait_window(wm, title.as_deref())?;
+        let w = match self.wait_window(wm, title.as_deref())? {
+            Ok(w) => w,
+            Err(reason) => return self.stuck(Stuck { step, window: None, reason, accept_any: !check::can_verify(&rec.pre1) }, rec),
+        };
         self.window = Some(w.hwnd);
         let accept_any = !check::can_verify(&rec.pre1);
         if self.wait_stable(w.hwnd)?.is_err() {
@@ -735,8 +781,7 @@ impl Runner<'_> {
 
     /// FR-049 rồi gửi qua `Gate`.
     fn dispatch(&mut self, step: &Step, window: Option<&WindowInfo>, target: Option<&Resolved>) -> Flow<Attempt> {
-        self.op = Some(action_code(step.action));
-        self.progress(RunState::Running, 3);
+        self.set_op(action_code(step.action));
         if step.action == Action::Wait {
             self.sleep(Duration::from_millis(u64::from(step.wait_ms.unwrap_or(0))))?;
             return Ok(Attempt::Sent);
@@ -769,6 +814,9 @@ impl Runner<'_> {
             }
             Action::Type => {
                 let t = target.expect("type resolved a target");
+                if t.position_only && !secret_keys(step).is_empty() {
+                    return Ok(Attempt::NotSent("wrong_focus"));
+                }
                 if !t.position_only {
                     match self.focused_is(t) {
                         Ok(true) => {}

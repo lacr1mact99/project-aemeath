@@ -96,6 +96,9 @@ fn one(engine: &Engine, events: &std::sync::mpsc::Receiver<Event>, data_root: &P
         Err(e) => return row(&label, format!("error: {e}")),
     };
     let name = skill.name.clone();
+    if !crate::store::valid_skill_name(&name) {
+        return row(&label, format!("error: invalid skill name {name:?}"));
+    }
     let store = Store::open(data_root);
     _ = fs::remove_dir_all(store.skill_dir(&name));
     if let Err(e) = store.create_skill(&name, &skill) {

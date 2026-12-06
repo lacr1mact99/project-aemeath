@@ -56,7 +56,7 @@ struct FakeHost {
     answer: Answer,
     prompts: Mutex<Vec<(PromptKind, Value)>>,
     interrupts: Arc<Mutex<Vec<Interrupt>>>,
-    secure_polls: AtomicU32,
+    secure_polls: Arc<AtomicU32>,
     secrets: HashMap<String, String>,
     logs: Mutex<Vec<Value>>,
 }
@@ -67,7 +67,7 @@ impl FakeHost {
             answer: Box::new(answer),
             prompts: Mutex::default(),
             interrupts: Arc::default(),
-            secure_polls: AtomicU32::new(0),
+            secure_polls: Arc::default(),
             secrets: HashMap::new(),
             logs: Mutex::default(),
         }
@@ -251,24 +251,83 @@ fn approval_reject_fails_without_input_and_approve_sends_once() {
 }
 
 #[test]
-fn touch_after_approval_asks_again_before_sending() {
-    let s = skill(&format!("{CLICK_SAVE}    approval: true
-"));
+fn touches_while_answering_a_prompt_are_not_new_pauses() {
+    let s = skill(&format!("{CLICK_SAVE}    approval: true\n"));
     let (e, d) = (env(), notepad());
     let pending: Arc<Mutex<Vec<Interrupt>>> = Arc::default();
     let p2 = Arc::clone(&pending);
-    let approvals = AtomicU32::new(0);
-    let mut host = FakeHost::new(move |kind, _| {
-        if kind == PromptKind::Approval && approvals.fetch_add(1, Ordering::Relaxed) == 0 {
-            p2.lock().unwrap().push(Interrupt::UserTouch);
-        }
-        PromptOutcome::Answered(if kind == PromptKind::Approval { Choice::Approve } else { Choice::Continue })
+    let mut host = FakeHost::new(move |_, _| {
+        p2.lock().unwrap().push(Interrupt::UserTouch);
+        PromptOutcome::Answered(Choice::Approve)
     });
     host.interrupts = pending;
     assert_eq!(run(&e, &d, &host, &s).outcome, Outcome::Succeeded);
-    let kinds: Vec<PromptKind> = host.prompts().iter().map(|p| p.0).collect();
-    assert_eq!(kinds, vec![PromptKind::Approval, PromptKind::UserInput, PromptKind::Approval]);
+    assert_eq!(host.reasons(), vec!["approval:"]);
     assert_eq!(clicks(&d), 1);
+}
+
+fn lock_on_first_answer(polls: &Arc<AtomicU32>) -> impl Fn(PromptKind, &Value) -> PromptOutcome + 'static {
+    let p2 = Arc::clone(polls);
+    let asked = AtomicU32::new(0);
+    move |_, _| {
+        if asked.fetch_add(1, Ordering::Relaxed) == 0 {
+            p2.store(2, Ordering::Relaxed);
+        }
+        PromptOutcome::Answered(Choice::Approve)
+    }
+}
+
+#[test]
+fn lock_between_approval_and_send_asks_again() {
+    let s = skill(&format!("{CLICK_SAVE}    approval: true\n"));
+    let (e, d) = (env(), notepad());
+    let polls: Arc<AtomicU32> = Arc::default();
+    let mut host = FakeHost::new(lock_on_first_answer(&polls));
+    host.secure_polls = polls;
+    assert_eq!(run(&e, &d, &host, &s).outcome, Outcome::Succeeded);
+    assert_eq!(host.reasons(), vec!["approval:", "approval:"]);
+    assert_eq!(clicks(&d), 1);
+}
+
+#[test]
+fn launch_approval_is_asked_again_after_a_lock() {
+    let (e, d) = (env(), notepad());
+    d.add_window(window(5, 50, "winword.exe", "Document1 - Word"));
+    let polls: Arc<AtomicU32> = Arc::default();
+    let mut host = FakeHost::new(lock_on_first_answer(&polls));
+    host.secure_polls = polls;
+    let s = skill(&LAUNCH_WORD.replace("    launch:", "    approval: true\n    launch:"));
+    assert_eq!(run(&e, &d, &host, &s).outcome, Outcome::Succeeded);
+    assert_eq!(host.reasons(), vec!["approval:", "approval:"]);
+    assert_eq!(d.launches().len(), 1);
+}
+
+#[test]
+fn launch_with_several_matching_windows_asks_user() {
+    let (e, d) = (env(), notepad());
+    d.add_window(window(5, 50, "winword.exe", "Word"));
+    d.add_window(window(6, 50, "winword.exe", "Word"));
+    let host = FakeHost::new(always(Choice::Cancel));
+    run(&e, &d, &host, &skill(LAUNCH_WORD));
+    assert_eq!(host.reasons(), vec!["stuck:window_ambiguous"]);
+}
+
+#[test]
+fn secret_with_position_only_target_is_never_typed() {
+    let (e, d) = (env(), notepad());
+    let mut host = FakeHost::new(always(Choice::Cancel));
+    host.secrets.insert("pw".into(), "S3cret!xyz".into());
+    run(&e, &d, &host, &skill(&TYPE_SECRET.replace("{automation_id: edit}", "{xy_in_window: [0.3, 0.2]}")));
+    assert!(!d.events().iter().any(|ev| matches!(ev, Event::Unit { .. })));
+    assert_eq!(host.reasons(), vec!["stuck:focus_mismatch_secret"]);
+}
+
+#[test]
+fn failing_step_is_logged_as_failed() {
+    let (e, d) = (env(), notepad());
+    run(&e, &d, &FakeHost::new(always(Choice::Reject)), &skill(&format!("{CLICK_SAVE}    approval: true\n")));
+    let step = &step_lines(&e)[0];
+    assert_eq!((step["result"].as_str(), step["reason"].as_str()), (Some("failed"), Some("rejected")));
 }
 
 #[test]
@@ -499,18 +558,18 @@ fn elevated_target_asks_user() {
     assert!(d.events().is_empty());
 }
 
-#[test]
-fn launch_without_window_fails_after_wait() {
-    let (e, d) = (env(), notepad());
-    let s = skill(
-        r#"
+const LAUNCH_WORD: &str = r#"
   - id: 1
     intent: Open
     action: launch
     window: {process: winword.exe}
     launch: {path: 'C:\x\winword.exe'}
-"#,
-    );
+"#;
+
+#[test]
+fn launch_without_window_fails_after_wait() {
+    let (e, d) = (env(), notepad());
+    let s = skill(LAUNCH_WORD);
     let f = run(&e, &d, &FakeHost::new(always(Choice::Cancel)), &s);
     assert_eq!(f.outcome, Outcome::Failed(FailReason::LaunchFailed));
     assert_eq!(d.launches().len(), 1);
