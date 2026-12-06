@@ -1,0 +1,7 @@
+target/
+*.tmp
+*.swp
+.vscode/
+.idea/
+Thumbs.db
+.claude/worktrees/

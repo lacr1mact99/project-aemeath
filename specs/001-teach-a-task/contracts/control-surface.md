@@ -24,7 +24,7 @@ Rust cụ thể (`Engine` + `Receiver<Event>`) và cách ánh xạ sang lệnh/s
 | Chạy | `start_run(name, inputs, trigger) -> RunId` (trả `busy` khi đang ghi, hoặc còn lần chạy ở `running`/`paused`/`stopping` ở bất kỳ tiến trình nào dùng lõi trong cùng phiên — gồm lần chạy vừa huỷ mà lời gọi đang dở chưa trả về, tối đa ~30 s) · `stop_run()` · `answer_prompt(prompt_id, choice)` · `confirm_trial(run_id, ok)` (`not_ready` khi run không phải `trial` `succeeded` hoặc `skill_fingerprint` khác dấu vân tay hiện tại — FR-017) · `list_runs(name) -> [RunSummary]` · `get_run_log(name, run_id) -> [RunLogLine]` | `start_run` thiếu input → `invalid` kèm danh sách thiếu |
 | Bí mật | `set_secret(key, value)` · `delete_secret(key)` · `secret_exists(key) -> bool` | chỉ ghi; giá trị không bao giờ đi ra |
 | Cài đặt | `get_settings() -> Settings` (không có key) · `save_settings(Settings) -> Ok \| [FieldError]` · `set_api_key(value)` · `api_key_set() -> bool` · `data_notice() -> Text` · `accept_data_notice()` | lõi từ chối gọi model khi notice chưa chấp nhận (FR-037) |
-| Kiểm tra | `test_connection() -> Ok \| ModelError` · `run_eval() -> EvalReport` | chạy trên luồng worker; tiến độ qua sự kiện |
+| Kiểm tra | `test_connection()` · `run_eval()` | chạy trên luồng worker; lỗi cấu hình (chưa cấu hình, URL, thiếu key) trả ngay; kết quả qua `connection_tested` (`Ok \| ModelError`) / `eval_done` (`EvalReport`) |
 | Lịch | `list_schedules() -> [ScheduleSummary]` (kèm `next_due`, lý do tạm ngưng, tiến trình nào đang giữ vòng lịch) · `save_schedule(Schedule) -> Ok \| [FieldError]` · `delete_schedule(id)` · `set_schedules_paused(bool)` · `schedule_history(id?) -> [HistoryLine]` · `preview_cron(expr, n) -> [DateTime]` | `save_schedule` từ chối skill `draft` (`not_ready`) |
 
 ## Sự kiện
@@ -38,6 +38,7 @@ Rust cụ thể (`Engine` + `Receiver<Event>`) và cách ánh xạ sang lệnh/s
 | `prompt` | **yêu cầu người dùng** (dưới) |
 | `prompt_closed` | prompt_id, lý do: `answered` · `expired` (hết `deadline`) · `superseded` (lần kích hoạt mới của cùng lịch thay thế) · `run_ended` (lần chạy sở hữu prompt kết thúc: dừng khẩn cấp, `stop_run`, ngân sách, lỗi) · `invalidated` (skill bị xoá/không còn `ready`, lịch bị xoá/tạm ngưng). GUI và CLI MUST đóng hộp hỏi khi nhận sự kiện này; trả lời sau đó → `invalid` |
 | `run_finished` | run_id, kết quả, số tự vá chờ duyệt, `trial` (để hỏi xác nhận), danh sách lệnh `late_effect_possible` (FR-022) |
+| `connection_tested` | `Ok \| ModelError` của `test_connection` |
 | `eval_progress` / `eval_done` | tiến độ, báo cáo |
 | `schedule_changed` | lịch thêm/sửa/xoá/tạm ngưng, `next_due` mới |
 
@@ -55,7 +56,8 @@ kind ∈ approval        choices: approve | reject          context: hành độ
                                                        bước `approval`, `retry_unsafe` — `retry` sau khi hành động
                                                        không lặp được đã gửi, bước không có `repeat_safe` (FR-028), `not_discriminating` — mọi
                                                        `expect` đã đúng ở lần kiểm thứ nhất (hoặc ở lần kiểm thứ hai sau nấc 2) nên không sửa chữa được, `window_ambiguous` — nhiều cửa sổ khớp mà
-                                                       không kiểm chứng được, `secret_step` — bước bí mật không
+                                                       không kiểm chứng được, `window_not_found` — không có cửa sổ
+                                                       khớp và bước không có `process_path` để mở ứng dụng, `secret_step` — bước bí mật không
                                                        khớp/không đạt, không dùng model (FR-016), `target_elevated`
                                                        — ứng dụng đích chạy quyền cao hơn, lỗi model
                                                        `auth_error`/`unavailable`),

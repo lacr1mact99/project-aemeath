@@ -61,7 +61,7 @@ ghi xuống đĩa ngay khi chụp (FR-003).
 
 **Dấu vân tay thực thi** `exec_fingerprint()` (FR-017): FNV-1a 64-bit (cùng hàm với dấu vân tay eval) trên JSON
 chuẩn hoá (khoá theo thứ tự cố định) của: `inputs[].name`; với từng bước theo thứ tự: `id`, `action`, `window`,
-`target` **bỏ selector có `patch`**, `text`, `keys`, `scroll`, `wait_ms`, `launch`, `expect`, `approval`, `repeat_safe`, `skip_if`.
+`target` **bỏ selector có `patch`**, `text`, `keys`, `scroll`, `wait_ms`, `launch`, `expect`, `approval`, `repeat_safe`, `double`, `skip_if`.
 Không gồm: `name`, `description`, `intent`, `warnings`, `source_trace`, `confirmed`, selector tự vá.
 
 **Chuyển trạng thái** (FR-012, FR-017, FR-027):
@@ -116,6 +116,7 @@ Mọi `{{name}}` trong `text`/`expect` của bước MUST trỏ tới một Inpu
 | expect | danh sách Condition | tất cả phải đúng; rỗng = bước chỉ kết thúc được ở `executed_unverified`/`confirmed_by_user`, bị cấm nấc 2/4 + tự vá (FR-020) |
 | approval | bool | mặc định false |
 | repeat_safe | bool | mặc định false; chỉ với `click`, `hotkey`, `type`; người dùng tự bật khi lặp lại bước không gây hậu quả (FR-028); compiler/tự vá không bao giờ bật; vô hiệu khi `approval: true` |
+| double | bool | mặc định false; chỉ với `click`: runner gửi hai lần bấm trong `GetDoubleClickTime`; compiler đặt khi gộp cặp click có `double: true` của trace |
 | skip_if | Condition \| null | |
 | warnings | danh sách chuỗi | `coordinates_only` (FR-008), `text_not_recorded` (không xác định được ô có phải mật khẩu, research R-4), `unverifiable` (`expect` rỗng — FR-020: không sửa chữa bằng model, không tự vá), `clipboard_external` (bước dán không có bước sao chép/cắt trước đó — FR-002), `suggest_approval` (gợi ý bật `approval` — FR-021); tính lại mỗi lần lưu skill, chỉ để hiển thị |
 

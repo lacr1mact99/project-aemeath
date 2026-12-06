@@ -15,7 +15,8 @@ Content-Type: application/json
                {"role":"user","content": <đầu vào câu hỏi>} ]}
 ```
 
-- `base_url` MUST là `https://` (trừ `127.0.0.1`/`localhost`); chứng chỉ luôn được kiểm tra theo kho chứng chỉ
+- `base_url` MUST là `https://`, trừ `http://` tới `127.0.0.1`/`localhost`, hoặc tới máy bất kỳ khi
+  `model.allow_plain_http: true` (máy chủ nội bộ không có TLS; khoá API đi không mã hoá); chứng chỉ luôn được kiểm tra theo kho chứng chỉ
   Windows, không có cờ tắt (FR-035).
 - Không gửi `tools`, ảnh, hay `response_format` trừ khi M0 xác nhận hỗ trợ `json_schema`; khi đó bật
   thêm qua cài đặt ẩn `model.use_json_schema`, nhưng bước phân tích dưới đây vẫn chạy.

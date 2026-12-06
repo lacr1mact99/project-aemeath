@@ -1,0 +1,2 @@
+crates/teach-core/tests/fixtures/** text eol=lf
+*.png binary
