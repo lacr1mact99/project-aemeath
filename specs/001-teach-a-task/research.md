@@ -164,7 +164,11 @@ Thay đổi so với bản nháp gốc v0.3 §5 (`git show d6e355c:specs/001-tea
 
 ## Kết quả M0
 
-### Cổng A — máy dev, lượt 1 (2026-11-27, chạy tự động; **chưa đóng cổng**)
+**Trạng thái cổng (2026-12-06)**: cổng A **đóng** (T013a) — D-1, D-2, D-4, mức lưu bí mật và cách chụp đã chốt;
+`RECORD_LAG_LIMIT_MS` giữ tạm 1000 ms, giá trị cuối đo ở T096. Cổng B **đóng** (T013b). Còn mở cho checkpoint M2: 0.3
+(hộp Win32/Electron) trên máy công ty; không đo được: 0.7 hai màn hình khác DPI, ca RDP, Word.
+
+### Cổng A — máy dev, lượt 1 (2026-11-27, chạy tự động)
 
 Chỉ các phép đo chạy được không cần người thao tác. Mọi mục dưới đây phải đo lại trên máy công ty trước checkpoint M2.
 

@@ -48,21 +48,28 @@ struct State {
     capture_masks: Vec<Vec<Rect>>,
     delay: Duration,
     foreground_requests: Vec<isize>,
+    unresponsive: bool,
 }
 
+type Reaction = Arc<dyn Fn(&FakeDesktop, &Op) + Send + Sync>;
+
+/// Clones share all state, so a test can keep one and hand another to the engine.
+#[derive(Clone)]
 pub struct FakeDesktop {
-    gate: Gate,
+    gate: Arc<Gate>,
     events: Arc<Mutex<Vec<Event>>>,
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
+    reaction: Arc<Mutex<Option<Reaction>>>,
 }
 
 impl Default for FakeDesktop {
     fn default() -> Self {
         let events = Arc::new(Mutex::new(Vec::new()));
         FakeDesktop {
-            gate: Gate::new(Arc::new(RecordingSender(Arc::clone(&events)))),
+            gate: Arc::new(Gate::new(Arc::new(RecordingSender(Arc::clone(&events))))),
             events,
-            state: Mutex::new(State {
+            reaction: Arc::new(Mutex::new(None)),
+            state: Arc::new(Mutex::new(State {
                 windows: Vec::new(),
                 foreground: None,
                 elevated: Vec::new(),
@@ -77,7 +84,8 @@ impl Default for FakeDesktop {
                 capture_masks: Vec::new(),
                 delay: Duration::ZERO,
                 foreground_requests: Vec::new(),
-            }),
+                unresponsive: false,
+            })),
         }
     }
 }
@@ -85,6 +93,26 @@ impl Default for FakeDesktop {
 impl FakeDesktop {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn shared_gate(&self) -> Arc<Gate> {
+        Arc::clone(&self.gate)
+    }
+
+    /// Runs after every input that went through the gate (the app reacting to it).
+    pub fn on_input(&self, f: impl Fn(&FakeDesktop, &Op) + Send + Sync + 'static) {
+        *self.reaction.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(f));
+    }
+
+    /// Every UIA lookup returns `TargetUnresponsive`.
+    pub fn set_unresponsive(&self, on: bool) {
+        self.state().unresponsive = on;
+    }
+
+    pub fn set_title(&self, hwnd: isize, title: &str) {
+        if let Some(w) = self.state().windows.iter_mut().find(|w| w.hwnd == hwnd) {
+            w.title = title.into();
+        }
     }
 
     pub fn add_window(&self, window: WindowInfo) {
@@ -152,6 +180,10 @@ impl FakeDesktop {
         self.state().delay = delay;
     }
 
+    fn hung(&self) -> Result<(), UiaError> {
+        if self.state().unresponsive { Err(UiaError::TargetUnresponsive) } else { Ok(()) }
+    }
+
     fn pause(&self) {
         let d = self.state().delay;
         if !d.is_zero() {
@@ -191,6 +223,7 @@ impl Desktop for FakeDesktop {
 
     fn element_at(&self, x: i32, y: i32) -> Result<ElementRef, UiaError> {
         self.pause();
+        self.hung()?;
         let s = self.state();
         s.elements
             .iter()
@@ -207,6 +240,7 @@ impl Desktop for FakeDesktop {
     }
 
     fn find_all(&self, window: isize, condition: &Condition) -> Result<Vec<ElementRef>, UiaError> {
+        self.hung()?;
         let s = self.state();
         Ok(s.elements
             .iter()
@@ -258,7 +292,12 @@ impl Desktop for FakeDesktop {
     }
 
     fn send_input(&self, op: &Op) -> Dispatch<Result<(), InputBlocked>> {
-        self.gate.dispatch(op)
+        let sent = self.gate.dispatch(op);
+        let reaction = self.reaction.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if let (Dispatch::Sent(_), Some(f)) = (&sent, reaction) {
+            f(self, op);
+        }
+        sent
     }
 
     fn find_window(&self, process: &str, title_contains: Option<&str>) -> FindResult {

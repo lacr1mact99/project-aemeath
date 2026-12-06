@@ -2,7 +2,8 @@ use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use teach_core::engine::{Choice, Command, Engine, EngineError, Event, PromptKind, RecordingState, Reply, Secret, UserPrompt};
+use teach_core::engine::{Choice, Command, Engine, EngineError, Event, PromptKind, RecordingState, Reply, RunFinished, Secret, Trigger, UserPrompt};
+use teach_core::runner::Outcome;
 use teach_core::eval::Report;
 use teach_core::i18n::Lang;
 use teach_core::model::parse::{self, Kind};
@@ -281,10 +282,22 @@ fn print_prompt(lang: Lang, p: &UserPrompt) {
     _ = io::stderr().flush();
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 enum UiNote {
     RecordingStopped,
     TraceCleanupDone,
+    RunFinished(RunFinished),
+}
+
+fn print_run_line(line: &serde_json::Value) {
+    match line["type"].as_str() {
+        Some("step") => {
+            let reason = line["reason"].as_str().map(|r| format!(" ({r})")).unwrap_or_default();
+            eprintln!("  #{:<3} {}{reason}", line["step"], line["result"].as_str().unwrap_or(""));
+        }
+        Some("late_effect_possible") => eprintln!("  ! late_effect_possible: {}", line["op"].as_str().unwrap_or("")),
+        _ => {}
+    }
 }
 
 fn print_recording(lang: Lang, state: RecordingState, recorded_ms: u64) {
@@ -344,6 +357,14 @@ fn console_responder(engine: Engine, events: Receiver<Event>, ui: Sender<UiNote>
                 }
                 Event::RecordingWarning { kind, t_ms } => {
                     print_warning(lang, kind, t_ms);
+                    continue;
+                }
+                Event::RunLog { line, .. } => {
+                    print_run_line(&line);
+                    continue;
+                }
+                Event::RunFinished(f) => {
+                    _ = ui.send(UiNote::RunFinished(f));
                     continue;
                 }
                 _ => continue,
@@ -407,6 +428,44 @@ fn exec(engine: &Engine, cli: Cli, ui: &Receiver<UiNote>) -> Result<ExitCode, En
                     Ok(ExitCode::from(3))
                 }
             };
+        }
+        Cli::Run { skill, inputs, trial, no_model: _, corrupt_step: None, inject_dialog_at: None } => {
+            let trigger = if trial { Trigger::Trial } else { Trigger::Manual };
+            let reply = engine.call(Command::StartRun { name: skill.clone(), inputs: inputs.into_iter().collect(), trigger })?;
+            let Reply::Text(run_id) = reply else { return Ok(ExitCode::from(1)) };
+            eprintln!("run {run_id} · {} {}", engine.settings().hotkeys.emergency_stop, t(lang, "dừng khẩn cấp", "emergency stop"));
+            let f = loop {
+                match ui.recv() {
+                    Ok(UiNote::RunFinished(f)) if f.run_id == run_id => break f,
+                    Ok(_) => {}
+                    Err(_) => return Ok(ExitCode::from(1)),
+                }
+            };
+            let reason = f.outcome.reason().map(|r| format!(": {r}")).unwrap_or_default();
+            println!("{} {}{reason}", run_id, f.outcome.status());
+            if !f.late_effects.is_empty() {
+                eprintln!("{} {}", t(lang, "Kiểm tra ứng dụng đích — lệnh có thể còn tác dụng muộn:", "Check the target app — these commands may still take effect:"), f.late_effects.join(", "));
+            }
+            if f.pending_patches > 0 {
+                eprintln!("{}: {}", t(lang, "Tự vá chờ duyệt", "Self-patches to review"), f.pending_patches);
+            }
+            // ponytail: hỏi xác nhận sẵn sàng ngay trong lệnh chạy thử chờ `confirm_trial` (T050); tới đó in lệnh xác nhận.
+            if f.trial && f.outcome == Outcome::Succeeded {
+                eprintln!("teach skill confirm {skill} {run_id}");
+            }
+            return Ok(ExitCode::from(match f.outcome {
+                Outcome::Succeeded => 0,
+                Outcome::Failed(_) => 1,
+                Outcome::Cancelled(_) => 2,
+            }));
+        }
+        Cli::Bench { dir, mode: 1 } => {
+            let root = std::env::temp_dir().join(format!("teach-bench-{}", chrono::Local::now().format("%Y%m%d-%H%M%S")));
+            let rows = teach_core::bench::mode1(std::path::Path::new(&dir), &root, None, teach_core::engine::WORKER_LOCK)
+                .map_err(|m| EngineError { code: teach_core::i18n::ErrorCode::Io, message: m, fields: Vec::new() })?;
+            print!("{}", teach_core::bench::table(&rows));
+            eprintln!("logs: {}", root.join("runs").display());
+            return Ok(ExitCode::from(if teach_core::bench::passes_mode1(&rows) { 0 } else { 1 }));
         }
         Cli::SkillList => {
             if let Reply::Skills(list) = engine.call(Command::ListSkills)? {

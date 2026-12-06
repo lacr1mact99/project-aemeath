@@ -56,7 +56,8 @@ kind ∈ approval        choices: approve | reject          context: hành độ
                                                        bước `approval`, `retry_unsafe` — `retry` sau khi hành động
                                                        không lặp được đã gửi, bước không có `repeat_safe` (FR-028), `not_discriminating` — mọi
                                                        `expect` đã đúng ở lần kiểm thứ nhất (hoặc ở lần kiểm thứ hai sau nấc 2) nên không sửa chữa được, `window_ambiguous` — nhiều cửa sổ khớp mà
-                                                       không kiểm chứng được, `secret_step` — bước bí mật không
+                                                       không kiểm chứng được, `window_not_found` — không có cửa sổ
+                                                       khớp và bước không có `process_path` để mở ứng dụng, `secret_step` — bước bí mật không
                                                        khớp/không đạt, không dùng model (FR-016), `target_elevated`
                                                        — ứng dụng đích chạy quyền cao hơn, lỗi model
                                                        `auth_error`/`unavailable`),

@@ -3,8 +3,10 @@ use crate::eval::{self, Report};
 use crate::i18n::{self, ErrorCode, Msg};
 use crate::compiler::{self, CompileError};
 use crate::model::{Client, ModelError, Purpose};
-use crate::platform::hooks::{self, Hooks};
+use crate::platform::hooks::{self, Hooks, Signal};
 use crate::platform::input::Gate;
+use crate::platform::Desktop;
+use crate::runner::{self, CancelReason, Clock, Interrupt, Outcome, Progress};
 use crate::platform::keys::Combo;
 use crate::platform::{SystemDesktop, window};
 use crate::recorder::{self, Note, PauseReason, Warning};
@@ -13,12 +15,14 @@ use crate::skill::{self, FieldError, Skill, Status};
 use crate::store::{Settings, Store, StoreError};
 use crate::trace::{Screen, StopReason};
 use chrono::{DateTime, Local, TimeDelta};
-use std::collections::HashMap;
+use std::any::Any;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::thread;
 use std::time::Duration;
@@ -66,6 +70,91 @@ pub enum Command {
     StopRecording,
     /// FR-054: xoá thư mục trace gốc của skill, đặt `source_trace: null`, không đổi `status`.
     DeleteTrace { name: String },
+    /// `Reply::Text(run_id)`; thiếu input → `invalid` (mỗi input thiếu một `FieldError` `inputs.<tên>`).
+    StartRun { name: String, inputs: HashMap<String, String>, trigger: Trigger },
+    /// Huỷ lần chạy đang diễn ra: `cancelled(user)`.
+    StopRun,
+    ListRuns { name: String },
+    GetRunLog { name: String, run_id: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Trigger {
+    Manual,
+    Trial,
+    Schedule(String),
+}
+
+impl Trigger {
+    pub fn code(&self) -> String {
+        match self {
+            Trigger::Manual => "manual".into(),
+            Trigger::Trial => "trial".into(),
+            Trigger::Schedule(id) => format!("schedule:{id}"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunSummary {
+    pub id: String,
+    pub trigger: String,
+    /// `None` khi chưa có dòng `result` (đang chạy).
+    pub status: Option<String>,
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunStatus {
+    Running,
+    Paused(runner::PauseReason),
+    Stopping,
+    Finished(Outcome),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunState {
+    pub run_id: String,
+    pub skill: String,
+    pub status: RunStatus,
+    pub step: Option<u32>,
+    pub rung: u8,
+    pub model_calls: u32,
+    pub max_model_calls: u32,
+    pub active_ms: u64,
+    pub max_minutes: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RunFinished {
+    pub run_id: String,
+    pub skill: String,
+    pub outcome: Outcome,
+    pub trial: bool,
+    pub pending_patches: usize,
+    pub late_effects: Vec<String>,
+}
+
+/// Desktop + tín hiệu hook cho một lần chạy; tạo trên luồng worker. `gate` phải là cổng của `desktop`.
+pub struct RunEnv {
+    pub desktop: Box<dyn Desktop>,
+    pub gate: Arc<Gate>,
+    pub signals: Receiver<Signal>,
+    pub clock: Box<dyn Clock>,
+    /// Giữ sống tới hết lần chạy (hook).
+    pub keep: Box<dyn Any>,
+}
+
+pub type RunEnvFactory = Arc<dyn Fn(&Settings) -> Result<RunEnv, String> + Send + Sync>;
+
+fn system_run_env(settings: &Settings) -> Result<RunEnv, String> {
+    let gate = Arc::new(Gate::system());
+    let desktop = SystemDesktop::new(Arc::clone(&gate)).map_err(|e| e.to_string())?;
+    let h = &settings.hotkeys;
+    let (hooks, signals) = Hooks::start(Arc::clone(&gate), hooks::bindings_from(&h.emergency_stop, &h.record_pause, &h.record_stop))
+        .map_err(|e| format!("hooks: {e:?}"))?;
+    hooks.set_watching(true);
+    Ok(RunEnv { desktop: Box::new(desktop), gate, signals, clock: Box::new(runner::SystemClock), keep: Box::new(hooks) })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -78,6 +167,8 @@ pub enum Reply {
     Settings(Box<Settings>),
     Text(String),
     NoSteps,
+    Runs(Vec<RunSummary>),
+    RunLog(Vec<serde_json::Value>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -220,12 +311,7 @@ pub enum PromptOutcome {
     Closed(CloseReason),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FailReason {
-    ApprovalTimeout,
-    StuckTimeout,
-    NoResponder,
-}
+pub use crate::runner::FailReason;
 
 /// FR-050: prompt không có câu trả lời không bao giờ thành đồng ý. Trả lý do thất bại của lần chạy sở hữu prompt;
 /// `None` khi lần chạy không thất bại vì prompt này (đã trả lời, đã đóng vì lý do khác, hoặc prompt không thuộc lần chạy:
@@ -260,6 +346,9 @@ pub enum Event {
     ConnectionTested(Result<(), EngineError>),
     RecordingState { state: RecordingState, recorded_ms: u64 },
     RecordingWarning { kind: Warning, t_ms: u64 },
+    RunState(RunState),
+    RunLog { run_id: String, line: serde_json::Value },
+    RunFinished(RunFinished),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -298,6 +387,83 @@ struct Inner {
     prompts: Mutex<Prompts>,
     activity: Mutex<Option<Activity>>,
     recording: Mutex<Option<RecordingCtl>>,
+    run_env: RunEnvFactory,
+    current_run: Mutex<Option<Arc<LiveRun>>>,
+}
+
+/// Trạng thái dùng chung giữa worker, luồng tín hiệu hook và luồng gọi `stop_run`.
+struct LiveRun {
+    run_id: String,
+    skill: String,
+    trial: bool,
+    scheduled: bool,
+    budget: crate::store::Budget,
+    gate: Arc<Gate>,
+    finished: AtomicBool,
+    user_stop: AtomicBool,
+    secure: AtomicBool,
+    pending: Mutex<VecDeque<Interrupt>>,
+    progress: Mutex<Progress>,
+}
+
+impl LiveRun {
+    fn state(&self, status: RunStatus) -> RunState {
+        let p = lock(&self.progress);
+        RunState {
+            run_id: self.run_id.clone(),
+            skill: self.skill.clone(),
+            status,
+            step: p.step,
+            rung: p.rung,
+            model_calls: p.model_calls,
+            max_model_calls: self.budget.max_model_calls,
+            active_ms: p.active.as_millis() as u64,
+            max_minutes: self.budget.max_minutes,
+        }
+    }
+}
+
+struct RunHost<'a> {
+    engine: &'a Engine,
+    live: &'a LiveRun,
+}
+
+impl runner::Host for RunHost<'_> {
+    fn ask(&self, kind: PromptKind, context: serde_json::Value) -> PromptOutcome {
+        let timeout = run_prompt_timeout(&self.engine.settings(), self.live.scheduled);
+        self.engine.ask(kind, context, Some(&self.live.run_id), Some(timeout))
+    }
+    fn secret(&self, key: &str) -> Result<Option<String>, String> {
+        secrets::get(Account::Secret(key)).map_err(|e| e.0)
+    }
+    fn take_interrupt(&self) -> Option<Interrupt> {
+        let mut q = lock(&self.live.pending);
+        match q.iter().position(|i| *i == Interrupt::GuardLost) {
+            Some(i) => q.remove(i),
+            None => q.pop_front(),
+        }
+    }
+    fn secure_desktop(&self) -> bool {
+        self.live.secure.load(Ordering::SeqCst)
+    }
+    fn stop_reason(&self) -> CancelReason {
+        if self.live.user_stop.load(Ordering::SeqCst) { CancelReason::User } else { CancelReason::EmergencyStop }
+    }
+    fn log(&self, line: &serde_json::Value) {
+        if !self.live.finished.load(Ordering::SeqCst) {
+            self.engine.emit(Event::RunLog { run_id: self.live.run_id.clone(), line: line.clone() });
+        }
+    }
+    fn progress(&self, p: &Progress) {
+        *lock(&self.live.progress) = p.clone();
+        if !self.live.finished.load(Ordering::SeqCst) {
+            let status = match p.state {
+                runner::RunState::Running => RunStatus::Running,
+                runner::RunState::Paused(r) => RunStatus::Paused(r),
+            };
+            self.engine.emit(Event::RunState(self.live.state(status)));
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -356,6 +522,11 @@ impl Engine {
 
     /// Như `open` với tên khoá worker khác (test chạy song song không giành khoá thật).
     pub fn with_worker_lock(store: Store, worker_lock: &str) -> Result<(Engine, Receiver<Event>), EngineError> {
+        Engine::with_run_env(store, worker_lock, Arc::new(system_run_env))
+    }
+
+    /// Như `with_worker_lock`, với desktop/hook do `run_env` tạo cho mỗi lần chạy (test dùng `FakeDesktop`).
+    pub fn with_run_env(store: Store, worker_lock: &str, run_env: RunEnvFactory) -> Result<(Engine, Receiver<Event>), EngineError> {
         let settings = store.load_settings().map_err(|e| store_error(i18n::Lang::default_from_windows(), e))?;
         let (tx, rx) = mpsc::channel();
         let inner = Inner {
@@ -366,6 +537,8 @@ impl Engine {
             prompts: Mutex::default(),
             activity: Mutex::new(None),
             recording: Mutex::new(None),
+            run_env,
+            current_run: Mutex::new(None),
         };
         Ok((Engine { inner: Arc::new(inner) }, rx))
     }
@@ -454,6 +627,16 @@ impl Engine {
             Command::ResumeRecording => self.send_recording(recorder::Msg::Resume).map(|()| Reply::Done),
             Command::StopRecording => self.stop_recording(),
             Command::DeleteTrace { name } => self.delete_trace(&name).map(|()| Reply::Done).map_err(se),
+            Command::StartRun { name, inputs, trigger } => self.start_run(&name, inputs, trigger).map(Reply::Text),
+            Command::StopRun => {
+                let live = lock(&self.inner.current_run).clone().ok_or_else(|| self.error(ErrorCode::Invalid))?;
+                live.user_stop.store(true, Ordering::SeqCst);
+                live.gate.stop();
+                self.end_early(&live, CancelReason::User);
+                Ok(Reply::Done)
+            }
+            Command::ListRuns { name } => self.list_runs(&name).map(Reply::Runs).map_err(se),
+            Command::GetRunLog { name, run_id } => self.run_log(&name, &run_id).map(Reply::RunLog).map_err(se),
             Command::RunEval => self
                 .start_job(Activity::Evaluating, |e| {
                     let result = e.run_eval(None).map(Box::new);
@@ -461,6 +644,211 @@ impl Engine {
                 })
                 .map(|()| Reply::Done),
         }
+    }
+
+    fn start_run(&self, name: &str, inputs: HashMap<String, String>, trigger: Trigger) -> Result<String, EngineError> {
+        let se = |e| store_error(self.lang(), e);
+        let (skill, _) = self.inner.store.load_skill(name).map_err(se)?;
+        let errs = skill.validate();
+        if !errs.is_empty() {
+            return Err(self.invalid(errs));
+        }
+        let missing: Vec<&skill::Input> =
+            skill.inputs.iter().filter(|i| inputs.get(&i.name).is_none_or(|v| v.is_empty())).collect();
+        let unknown = inputs.keys().filter(|k| !skill.inputs.iter().any(|i| &i.name == *k));
+        let mut fields: Vec<FieldError> = missing.iter().map(|i| field(&format!("inputs.{}", i.name), "required")).collect();
+        fields.extend(unknown.map(|k| field(&format!("inputs.{k}"), "unknown")));
+        if !fields.is_empty() {
+            let mut err = self.invalid(fields);
+            let examples: Vec<String> = missing
+                .iter()
+                .map(|i| if i.example.is_empty() { i.name.clone() } else { format!("{}={}", i.name, i.example) })
+                .collect();
+            if !examples.is_empty() {
+                err.message = format!("{}: {}", err.message, examples.join(", "));
+            }
+            return Err(err);
+        }
+        if !self.inner.store.free_space_ok() {
+            return Err(self.io_error("disk_full".into()));
+        }
+        let mut run_id = Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let base = run_id.clone();
+        let mut n = 1;
+        while self.inner.store.run_dir(name, &run_id).exists() {
+            n += 1;
+            run_id = format!("{base}-{n}");
+        }
+        let (ready_tx, ready) = mpsc::sync_channel::<Result<(), String>>(1);
+        let (name, id) = (name.to_owned(), run_id.clone());
+        self.start_job(Activity::Running { run_id: run_id.clone() }, move |e| e.run(&name, &id, skill, inputs, trigger, &ready_tx))?;
+        match ready.recv() {
+            Ok(Ok(())) => Ok(run_id),
+            Ok(Err(detail)) => Err(self.io_error(detail)),
+            Err(_) => Err(self.io_error("runner_exited".into())),
+        }
+    }
+
+    /// Luồng worker: desktop + hook, chạy, phát kết quả (nếu luồng tín hiệu chưa phát trước — dừng khẩn cấp).
+    fn run(&self, name: &str, run_id: &str, skill: Skill, inputs: HashMap<String, String>, trigger: Trigger, ready: &mpsc::SyncSender<Result<(), String>>) {
+        let settings = self.settings();
+        let env = match (self.inner.run_env)(&settings) {
+            Ok(env) => env,
+            Err(e) => {
+                _ = ready.send(Err(e));
+                return;
+            }
+        };
+        runner::mark_interrupted(&self.inner.store);
+        env.gate.reset();
+        let live = Arc::new(LiveRun {
+            run_id: run_id.to_owned(),
+            skill: name.to_owned(),
+            trial: trigger == Trigger::Trial,
+            scheduled: matches!(trigger, Trigger::Schedule(_)),
+            budget: settings.budget.clone(),
+            gate: Arc::clone(&env.gate),
+            finished: AtomicBool::new(false),
+            user_stop: AtomicBool::new(false),
+            secure: AtomicBool::new(false),
+            pending: Mutex::default(),
+            progress: Mutex::new(Progress {
+                state: runner::RunState::Running,
+                step: None,
+                rung: 0,
+                model_calls: 0,
+                active: Duration::ZERO,
+                op: None,
+            }),
+        });
+        *lock(&self.inner.current_run) = Some(Arc::clone(&live));
+        let worker_done = Arc::new(AtomicBool::new(false));
+        let watcher = {
+            let (e, live, done) = (self.clone(), Arc::clone(&live), Arc::clone(&worker_done));
+            let signals = env.signals;
+            thread::spawn(move || {
+                while !done.load(Ordering::SeqCst) {
+                    match signals.recv_timeout(Duration::from_millis(50)) {
+                        Ok(sig) => e.on_signal(&live, sig),
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    }
+                }
+            })
+        };
+        _ = ready.send(Ok(()));
+        self.emit(Event::RunState(live.state(RunStatus::Running)));
+        let trigger_code = trigger.code();
+        let plan = runner::Plan {
+            run_id,
+            skill_name: name,
+            skill: &skill,
+            trigger: &trigger_code,
+            inputs: &inputs,
+            budget: &settings.budget,
+        };
+        let host = RunHost { engine: self, live: &live };
+        let finished = runner::run(&*env.desktop, &self.inner.store, &host, &*env.clock, &plan);
+        self.close_run_prompts(run_id);
+        if !live.finished.swap(true, Ordering::SeqCst) {
+            self.emit(Event::RunState(live.state(RunStatus::Finished(finished.outcome))));
+            self.emit(Event::RunFinished(RunFinished {
+                run_id: run_id.to_owned(),
+                skill: name.to_owned(),
+                outcome: finished.outcome,
+                trial: live.trial,
+                pending_patches: self.pending_patch_count(name),
+                late_effects: finished.late_effects,
+            }));
+        }
+        worker_done.store(true, Ordering::SeqCst);
+        _ = watcher.join();
+        *lock(&self.inner.current_run) = None;
+        _ = self.inner.store.prune_runs(name, settings.keep_runs_per_skill as usize, &[]);
+        drop(env.keep);
+    }
+
+    fn on_signal(&self, live: &LiveRun, sig: Signal) {
+        let push = |i| lock(&live.pending).push_back(i);
+        match sig {
+            Signal::EmergencyStop(_) => {
+                live.gate.stop();
+                self.end_early(live, CancelReason::EmergencyStop);
+            }
+            Signal::Input { event, .. } if !event.from_core() => push(Interrupt::UserTouch),
+            Signal::InputGap => push(Interrupt::InputGap),
+            Signal::InputGuardLost => push(Interrupt::GuardLost),
+            Signal::SecureDesktop(on) => live.secure.store(on, Ordering::SeqCst),
+            _ => {}
+        }
+    }
+
+    /// FR-022: phát `stopping` rồi `cancelled` ngay, không chờ worker đang kẹt trong lời gọi UIA/model.
+    fn end_early(&self, live: &LiveRun, reason: CancelReason) {
+        if live.finished.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.emit(Event::RunState(live.state(RunStatus::Stopping)));
+        self.close_run_prompts(&live.run_id);
+        let outcome = Outcome::Cancelled(reason);
+        let op = lock(&live.progress).op.unwrap_or("unknown");
+        let late_effects = if live.gate.late_effect_possible() { vec![op.to_owned()] } else { Vec::new() };
+        self.emit(Event::RunState(live.state(RunStatus::Finished(outcome))));
+        self.emit(Event::RunFinished(RunFinished {
+            run_id: live.run_id.clone(),
+            skill: live.skill.clone(),
+            outcome,
+            trial: live.trial,
+            pending_patches: self.pending_patch_count(&live.skill),
+            late_effects,
+        }));
+    }
+
+    fn pending_patch_count(&self, name: &str) -> usize {
+        self.inner.store.load_skill(name).map_or(0, |(s, _)| {
+            s.steps.iter().flat_map(|st| st.target.iter().flatten()).filter(|t| t.patch.as_ref().is_some_and(|p| p.pending_review)).count()
+        })
+    }
+
+    fn list_runs(&self, name: &str) -> Result<Vec<RunSummary>, StoreError> {
+        let st = &self.inner.store;
+        st.load_skill(name)?;
+        let entries = match fs::read_dir(st.runs_dir(name)) {
+            Ok(e) => e,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(StoreError::Io(e.to_string())),
+        };
+        let mut ids: Vec<String> = entries.filter_map(Result::ok).filter_map(|e| e.file_name().into_string().ok()).collect();
+        ids.sort_unstable_by(|a, b| b.cmp(a));
+        Ok(ids
+            .into_iter()
+            .map(|id| {
+                let lines = self.run_log(name, &id).unwrap_or_default();
+                let header = lines.iter().find(|l| l["type"] == "header");
+                let result = lines.iter().rev().find(|l| l["type"] == "result");
+                let text = |v: Option<&serde_json::Value>, k: &str| v.and_then(|v| v[k].as_str()).map(str::to_owned);
+                RunSummary {
+                    trigger: text(header, "trigger").unwrap_or_default(),
+                    status: text(result, "status"),
+                    reason: text(result, "reason"),
+                    id,
+                }
+            })
+            .collect())
+    }
+
+    fn run_log(&self, name: &str, run_id: &str) -> Result<Vec<serde_json::Value>, StoreError> {
+        let st = &self.inner.store;
+        st.load_skill(name)?;
+        if run_id.is_empty() || !run_id.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
+            return Err(StoreError::NotFound);
+        }
+        let text = match fs::read_to_string(st.run_dir(name, run_id).join("run.jsonl")) {
+            Ok(t) => t,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(StoreError::NotFound),
+            Err(e) => return Err(StoreError::Io(e.to_string())),
+        };
+        Ok(text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect())
     }
 
     fn check_secret_key(&self, key: &str) -> Result<(), EngineError> {
