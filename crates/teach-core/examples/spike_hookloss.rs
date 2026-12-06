@@ -80,7 +80,7 @@ fn note_event(down: bool, f24: bool) {
             }
         }
     }
-    if down && f24 && FORCE_REMAIN.try_update(SeqCst, SeqCst, |n| n.checked_sub(1)).is_ok() {
+    if down && f24 && FORCE_REMAIN.fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1)).is_ok() {
         FORCED_START_MS.store(ms(), SeqCst);
         thread::sleep(Duration::from_millis(FORCE_SLEEP_MS.load(SeqCst) as u64));
     }
